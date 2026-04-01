@@ -1,0 +1,28 @@
+{
+    "name": "pluginstack/pushrow-for-google-sheets",
+    "description": "Sync WordPress data to Google Sheets — Posts, Pages, Users, and CF7 submissions.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=7.4",
+        "google/apiclient": "^2.16",
+        "google/apiclient-services": "^0.355"
+    },
+    "scripts": {
+        "pre-autoload-dump": "Google\\Task\\Composer::cleanup"
+    },
+    "extra": {
+        "google/apiclient-services": [
+            "Sheets",
+            "Drive"
+        ]
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "preferred-install": "dist",
+        "sort-packages": true,
+        "allow-plugins": {
+            "google/apiclient-services": true
+        }
+    }
+}

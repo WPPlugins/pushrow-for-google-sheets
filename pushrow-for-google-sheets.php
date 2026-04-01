@@ -3,7 +3,7 @@
  * Plugin Name: Pushrow for Google Sheets
  * Plugin URI:  https://pluginstack.dev/plugins/pushrow-for-google-sheets/
  * Description: Push WordPress data to Google Sheets in real time. Sync posts, pages, users & Contact Form 7 entries — no coding required.
- * Version:     0.0.1
+ * Version:     0.0.2
  * Author:      Ankit Panchal
  * Author URI:  https://pluginstack.dev
  * Text Domain: pushrow-for-google-sheets

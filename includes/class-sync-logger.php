@@ -5,16 +5,16 @@
  * Logs all sync operations (export, import, errors) to a custom
  * database table for audit trail and debugging.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
 class Sync_Logger {
 
-    const TABLE_NAME = 'pushrow_logs';
+    const TABLE_NAME = 'pushrow_pro_logs';
 
     /**
      * Log a sync event.
@@ -27,7 +27,8 @@ class Sync_Logger {
      *     @type int    $rows           Number of rows processed.
      *     @type int    $errors         Number of errors.
      *     @type string $status         success|error
-     *     @type string $message        Human-readable message.
+     *     @type string $message        Human-readable summary message.
+     *     @type array  $error_details  Individual row-level error messages.
      *     @type float  $duration       Duration in seconds.
      * }
      */
@@ -36,7 +37,13 @@ class Sync_Logger {
 
         $table = $wpdb->prefix . self::TABLE_NAME;
 
-        $wpdb->insert( $table, [ // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+        // Encode error_details array as JSON for storage.
+        $error_details = '';
+        if ( ! empty( $data['error_details'] ) && is_array( $data['error_details'] ) ) {
+            $error_details = wp_json_encode( $data['error_details'] );
+        }
+
+        $wpdb->insert( $table, [
             'type'           => $data['type'] ?? 'unknown',
             'job_id'         => $data['job_id'] ?? 0,
             'provider_id'    => $data['provider_id'] ?? '',
@@ -45,11 +52,12 @@ class Sync_Logger {
             'errors'         => $data['errors'] ?? 0,
             'status'         => $data['status'] ?? 'unknown',
             'message'        => $data['message'] ?? '',
+            'error_details'  => $error_details,
             'duration'       => $data['duration'] ?? 0,
             'user_id'        => get_current_user_id(),
             'created_at'     => current_time( 'mysql' ),
         ], [
-            '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%s', '%f', '%d', '%s',
+            '%s', '%d', '%s', '%s', '%d', '%d', '%s', '%s', '%s', '%f', '%d', '%s',
         ] );
     }
 
@@ -64,23 +72,7 @@ class Sync_Logger {
     public function get_logs( int $limit = 50, string $type = '', array $args = [] ): array {
         global $wpdb;
 
-        $table = $wpdb->prefix . self::TABLE_NAME;
-
-        // Sanitize arguments.
-        $limit     = max( 1, absint( $limit ) );
-        $type      = sanitize_text_field( $type );
-        $job_id    = ! empty( $args['job_id'] ) ? absint( $args['job_id'] ) : 0;
-        $status    = ! empty( $args['status'] ) ? sanitize_text_field( $args['status'] ) : '';
-        $date_from = ! empty( $args['date_from'] ) ? sanitize_text_field( $args['date_from'] ) : '';
-        $date_to   = ! empty( $args['date_to'] ) ? sanitize_text_field( $args['date_to'] ) : '';
-
-        // Check object cache.
-        $cache_key = 'logs_' . md5( wp_json_encode( compact( 'limit', 'type', 'job_id', 'status', 'date_from', 'date_to' ) ) );
-        $cached    = wp_cache_get( $cache_key, 'pushrow_logs' );
-        if ( false !== $cached ) {
-            return $cached;
-        }
-
+        $table  = $wpdb->prefix . self::TABLE_NAME;
         $where  = [];
         $values = [];
 
@@ -89,43 +81,46 @@ class Sync_Logger {
             $values[] = $type;
         }
 
-        if ( $job_id ) {
+        if ( ! empty( $args['job_id'] ) ) {
             $where[]  = 'job_id = %d';
-            $values[] = $job_id;
+            $values[] = (int) $args['job_id'];
         }
 
-        if ( $status ) {
+        if ( ! empty( $args['status'] ) ) {
             $where[]  = 'status = %s';
-            $values[] = $status;
+            $values[] = $args['status'];
         }
 
-        if ( $date_from ) {
+        if ( ! empty( $args['date_from'] ) ) {
             $where[]  = 'created_at >= %s';
-            $values[] = $date_from;
+            $values[] = $args['date_from'];
         }
 
-        if ( $date_to ) {
+        if ( ! empty( $args['date_to'] ) ) {
             $where[]  = 'created_at <= %s';
-            $values[] = $date_to;
+            $values[] = $args['date_to'];
         }
 
-        // Table name is safe: built from $wpdb->prefix + constant.
-        $sql = "SELECT * FROM `{$table}`"; // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $sql = "SELECT * FROM {$table}";
         if ( ! empty( $where ) ) {
             $sql .= ' WHERE ' . implode( ' AND ', $where );
         }
         $sql .= ' ORDER BY created_at DESC LIMIT %d';
         $values[] = $limit;
 
-        // phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
-        $prepared_sql = $wpdb->prepare( $sql, ...$values );
-        // phpcs:enable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+        $rows = $wpdb->get_results( $wpdb->prepare( $sql, ...$values ), ARRAY_A ) ?: [];
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQL.NotPrepared
-        $result = $wpdb->get_results( $prepared_sql, ARRAY_A ) ?: [];
-        wp_cache_set( $cache_key, $result, 'pushrow_logs' );
+        // Decode error_details JSON for each row.
+        foreach ( $rows as &$row ) {
+            if ( ! empty( $row['error_details'] ) ) {
+                $decoded = json_decode( $row['error_details'], true );
+                $row['error_details'] = is_array( $decoded ) ? $decoded : [];
+            } else {
+                $row['error_details'] = [];
+            }
+        }
 
-        return $result;
+        return $rows;
     }
 
     /**
@@ -150,54 +145,34 @@ class Sync_Logger {
         global $wpdb;
 
         $table        = $wpdb->prefix . self::TABLE_NAME;
-        $keep_per_job = max( 1, absint( $keep_per_job ) );
+        $keep_per_job = max( 1, $keep_per_job );
 
-        // Get distinct job_ids that have logs.
-        $cache_key = 'cleanup_job_ids';
-        $job_ids   = wp_cache_get( $cache_key, 'pushrow_logs' );
-        if ( false === $job_ids ) {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-            $job_ids = $wpdb->get_col(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT DISTINCT job_id FROM `{$table}`"
-            );
-            wp_cache_set( $cache_key, $job_ids, 'pushrow_logs' );
-        }
+        // Only jobs that actually exceed the retention limit are touched. The
+        // previous version ran a COUNT plus an OFFSET lookup for every job id
+        // in the table on every daily cron run.
+        $over_limit = $wpdb->get_col(
+            $wpdb->prepare(
+                "SELECT job_id FROM {$table} GROUP BY job_id HAVING COUNT(*) > %d",
+                $keep_per_job
+            )
+        );
 
-        foreach ( $job_ids as $job_id ) {
+        foreach ( $over_limit ?: [] as $job_id ) {
             $job_id = (int) $job_id;
 
-            // Count logs for this job.
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-            $count = (int) $wpdb->get_var(
-                $wpdb->prepare(
-                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                    "SELECT COUNT(*) FROM `{$table}` WHERE job_id = %d",
-                    $job_id
-                )
-            );
-
-            if ( $count <= $keep_per_job ) {
-                continue;
-            }
-
             // Find the cutoff ID — keep the newest $keep_per_job entries.
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
             $cutoff_id = (int) $wpdb->get_var(
                 $wpdb->prepare(
-                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                    "SELECT id FROM `{$table}` WHERE job_id = %d ORDER BY id DESC LIMIT 1 OFFSET %d",
+                    "SELECT id FROM {$table} WHERE job_id = %d ORDER BY id DESC LIMIT 1 OFFSET %d",
                     $job_id,
                     $keep_per_job - 1
                 )
             );
 
             if ( $cutoff_id > 0 ) {
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
                 $wpdb->query(
                     $wpdb->prepare(
-                        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                        "DELETE FROM `{$table}` WHERE job_id = %d AND id < %d",
+                        "DELETE FROM {$table} WHERE job_id = %d AND id < %d",
                         $job_id,
                         $cutoff_id
                     )
@@ -212,7 +187,7 @@ class Sync_Logger {
     public function clear(): void {
         global $wpdb;
         $table = $wpdb->prefix . self::TABLE_NAME;
-        $wpdb->query( "TRUNCATE TABLE `{$table}`" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $wpdb->query( "TRUNCATE TABLE {$table}" );
     }
 
     /**
@@ -234,6 +209,7 @@ class Sync_Logger {
             errors INT(11) NOT NULL DEFAULT 0,
             status VARCHAR(20) NOT NULL DEFAULT '',
             message TEXT,
+            error_details LONGTEXT,
             duration DECIMAL(10,2) NOT NULL DEFAULT 0,
             user_id BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00',

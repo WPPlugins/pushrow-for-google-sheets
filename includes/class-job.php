@@ -5,10 +5,10 @@
  * Value object representing a single sync job. Provides typed access
  * to all job properties, validation, and serialization helpers.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -79,6 +79,15 @@ class Job {
     /** @var array Trigger types enabled for real-time sync (e.g., ['create', 'update', 'delete']). */
     private $realtime_triggers = [];
 
+    /** @var string Target ID for Sheet→WP imports (e.g., 'wp_posts', 'wp_users', 'db_table'). */
+    private $target_id = '';
+
+    /** @var array Target-specific settings (e.g., default_post_type, default_role). */
+    private $target_settings = [];
+
+    /** @var string Secret key for Mode 3 webhook authentication. */
+    private $webhook_secret = '';
+
     /** @var array Key-value filter pairs (e.g., form_id, date_from, date_to). */
     private $filters = [];
 
@@ -125,6 +134,8 @@ class Job {
         $job->status            = $row['status'] ?? self::STATUS_ACTIVE;
         $job->clear_before_sync = (bool) ( $row['clear_before_sync'] ?? false );
         $job->realtime_enabled  = (bool) ( $row['realtime_enabled'] ?? false );
+        $job->target_id         = $row['target_id'] ?? '';
+        $job->webhook_secret    = $row['webhook_secret'] ?? '';
         $job->last_run_at       = $row['last_run_at'] ?? null;
         $job->last_run_status   = $row['last_run_status'] ?? '';
         $job->last_run_message  = $row['last_run_message'] ?? '';
@@ -156,6 +167,14 @@ class Job {
             $job->realtime_triggers = is_array( $triggers ) ? $triggers : [];
         }
 
+        // Decode target_settings from JSON string.
+        $target_settings = $row['target_settings'] ?? '{}';
+        if ( is_string( $target_settings ) ) {
+            $job->target_settings = json_decode( $target_settings, true ) ?: [];
+        } else {
+            $job->target_settings = is_array( $target_settings ) ? $target_settings : [];
+        }
+
         return $job;
     }
 
@@ -183,6 +202,9 @@ class Job {
             'clear_before_sync'  => $this->clear_before_sync,
             'realtime_enabled'   => $this->realtime_enabled,
             'realtime_triggers'  => $this->realtime_triggers,
+            'target_id'          => $this->target_id,
+            'target_settings'    => $this->target_settings,
+            'webhook_secret'     => $this->webhook_secret,
             'filters'            => $this->filters,
             'last_run_at'       => $this->last_run_at,
             'last_run_status'   => $this->last_run_status,
@@ -209,8 +231,8 @@ class Job {
             $errors[] = __( 'Invalid sync direction.', 'pushrow-for-google-sheets' );
         }
 
-        if ( empty( $this->provider_id ) ) {
-            $errors[] = __( 'Data type (provider) is required.', 'pushrow-for-google-sheets' );
+        if ( empty( $this->provider_id ) && empty( $this->target_id ) ) {
+            $errors[] = __( 'Data type (provider or import target) is required.', 'pushrow-for-google-sheets' );
         }
 
         if ( ! in_array( $this->status, [ self::STATUS_ACTIVE, self::STATUS_PAUSED, self::STATUS_DRAFT ], true ) ) {
@@ -259,6 +281,8 @@ class Job {
         return [
             'job_id'              => $this->id,
             'provider_id'         => $this->provider_id,
+            'target_id'           => $this->target_id,
+            'target_settings'     => $this->target_settings,
             'spreadsheet_id'      => $this->spreadsheet_id,
             'sheet_title'         => $this->sheet_tab_name,
             'fields'              => $this->get_wp_fields(),
@@ -269,6 +293,7 @@ class Job {
             'clear_before_export' => $this->clear_before_sync,
             'realtime_enabled'    => $this->realtime_enabled,
             'realtime_triggers'   => $this->realtime_triggers,
+            'webhook_secret'      => $this->webhook_secret,
             'filters'             => $this->filters,
         ];
     }
@@ -497,5 +522,51 @@ class Job {
     public function set_filters( array $filters ): self {
         $this->filters = $filters;
         return $this;
+    }
+
+    public function get_target_id(): string {
+        return $this->target_id;
+    }
+
+    public function set_target_id( string $target_id ): self {
+        $this->target_id = $target_id;
+        return $this;
+    }
+
+    public function get_target_settings(): array {
+        return $this->target_settings;
+    }
+
+    public function set_target_settings( array $settings ): self {
+        $this->target_settings = $settings;
+        return $this;
+    }
+
+    public function get_webhook_secret(): string {
+        return $this->webhook_secret;
+    }
+
+    public function set_webhook_secret( string $secret ): self {
+        $this->webhook_secret = $secret;
+        return $this;
+    }
+
+    /**
+     * Whether this job uses the target-based import system.
+     *
+     * @return bool
+     */
+    public function has_target(): bool {
+        return ! empty( $this->target_id );
+    }
+
+    /**
+     * Generate a new webhook secret for Mode 3 real-time push.
+     *
+     * @return string The generated secret.
+     */
+    public function generate_webhook_secret(): string {
+        $this->webhook_secret = wp_generate_password( 32, false );
+        return $this->webhook_secret;
     }
 }

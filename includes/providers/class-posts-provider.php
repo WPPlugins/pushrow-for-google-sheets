@@ -5,10 +5,10 @@
  * Exports and imports WordPress posts, pages, and custom post types
  * including their meta fields, taxonomies, and ACF fields.
  *
- * @package Pushrow\Providers
+ * @package PushRowPro\Providers
  */
 
-namespace Pushrow\Providers;
+namespace PushRowPro\Providers;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -82,7 +82,7 @@ class Posts_Provider implements Data_Provider {
          *
          * @param array $fields
          */
-        return apply_filters( 'pushrow_posts_fields', $fields );
+        return apply_filters( 'pushrow_pro_posts_fields', $fields );
     }
 
     /**
@@ -132,13 +132,34 @@ class Posts_Provider implements Data_Provider {
     }
 
     /**
+     * Post types this provider reads: posts and pages, plus every public type
+     * once PushRow Pro adds them through the `pushrow_pro_post_types` filter.
+     *
+     * @return string[]
+     */
+    public static function allowed_post_types(): array {
+        /**
+         * Filters the post types the Posts provider can export.
+         *
+         * @param string[] $post_types Post type names. Default post and page.
+         */
+        $types = apply_filters( 'pushrow_pro_post_types', [ 'post', 'page' ] );
+
+        return array_values( array_unique( array_filter( (array) $types, 'is_string' ) ) );
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function get_filters(): array {
-        $post_types = get_post_types( [ 'public' => true ], 'objects' );
         $pt_options = [ [ 'value' => '', 'label' => __( 'All Post Types', 'pushrow-for-google-sheets' ) ] ];
 
-        foreach ( $post_types as $pt ) {
+        foreach ( self::allowed_post_types() as $name ) {
+            $pt = get_post_type_object( $name );
+            // Skip attachment and product (handled by dedicated WC Products provider).
+            if ( ! $pt || in_array( $pt->name, [ 'attachment', 'product' ], true ) ) {
+                continue;
+            }
             $pt_options[] = [ 'value' => $pt->name, 'label' => $pt->label ];
         }
 
@@ -182,8 +203,17 @@ class Posts_Provider implements Data_Provider {
             );
         }
 
-        // Build WP_Query args.
-        $post_type   = $args['filters']['post_type'] ?? [ 'post', 'page' ];
+        // Build WP_Query args. Only allowed post types are ever queried, so a
+        // job can't reach a type this edition doesn't offer.
+        $allowed   = self::allowed_post_types();
+        $post_type = $args['filters']['post_type'] ?? '';
+        $post_type = array_values( array_intersect( (array) ( '' === $post_type ? [ 'post', 'page' ] : $post_type ), $allowed ) );
+        if ( empty( $post_type ) ) {
+            $post_type = array_values( array_intersect( [ 'post', 'page' ], $allowed ) );
+        }
+        if ( 1 === count( $post_type ) ) {
+            $post_type = $post_type[0];
+        }
         $post_status = $args['filters']['post_status'] ?? [ 'publish', 'pending', 'draft', 'future', 'private' ];
 
         // Attachments use 'inherit' status — include it when querying media.

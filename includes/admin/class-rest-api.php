@@ -1,22 +1,36 @@
 <?php
 /**
- * REST API Controller (Lite).
+ * REST API Controller for the free plugin's routes.
  *
- * @package Pushrow\Admin
+ * Covers the Google connection, data providers, spreadsheets, jobs, logs and
+ * field mapping. PushRow Pro registers its own routes (import targets,
+ * schedules, bulk runs, Sheet push) on the same namespace, and extends job
+ * saving and job responses through the pushrow_pro_rest_* hooks below.
+ *
+ * @package PushRowPro\Admin
  */
 
-namespace Pushrow\Admin;
+namespace PushRowPro\Admin;
 
-use Pushrow\Google_Sheets_Client;
-use Pushrow\Sync_Engine;
-use Pushrow\Job;
-use Pushrow\Job_Repository;
+use PushRowPro\Edition;
+use PushRowPro\Field_Mapper;
+use PushRowPro\Google_Sheets_Client;
+use PushRowPro\Job;
+use PushRowPro\Job_Repository;
+use PushRowPro\Providers\Posts_Provider;
+use PushRowPro\Sync_Engine;
 
 defined( 'ABSPATH' ) || exit;
 
 class Rest_API {
 
     const NAMESPACE = 'pushrow/v1';
+
+    /** Upper bound on rows returned by the logs endpoint. */
+    const MAX_LOG_LIMIT = 500;
+
+    /** Upper bound on rows processed by a test run. */
+    const MAX_TEST_ROWS = 100;
 
     private $client;
     private $engine;
@@ -26,7 +40,7 @@ class Rest_API {
     public function __construct(
         Google_Sheets_Client $client,
         Sync_Engine $engine,
-        \Pushrow\Field_Mapper $field_mapper = null,
+        Field_Mapper $field_mapper = null,
         Job_Repository $job_repo = null
     ) {
         $this->client       = $client;
@@ -39,28 +53,81 @@ class Rest_API {
         add_action( 'rest_api_init', [ $this, 'register_routes' ] );
     }
 
-    public function admin_permission(): bool {
+    public static function admin_permission(): bool {
         return current_user_can( 'manage_options' );
     }
 
+    /**
+     * Recursively sanitize an arbitrary array of scalars from a request.
+     *
+     * Job configuration arrives as nested arrays (field mappings, filters,
+     * target settings) that are persisted and later fed into queries and the
+     * admin UI, so every leaf is normalised rather than trusted as-is.
+     *
+     * @param mixed $value
+     * @param int   $depth Guard against deeply nested payloads.
+     * @return mixed
+     */
+    public static function sanitize_deep( $value, int $depth = 0 ) {
+        if ( $depth > 5 ) {
+            return '';
+        }
+
+        if ( is_array( $value ) ) {
+            $clean = [];
+            foreach ( $value as $key => $item ) {
+                $clean_key           = is_int( $key ) ? $key : sanitize_text_field( (string) $key );
+                $clean[ $clean_key ] = self::sanitize_deep( $item, $depth + 1 );
+            }
+            return $clean;
+        }
+
+        if ( is_bool( $value ) || is_int( $value ) || is_float( $value ) ) {
+            return $value;
+        }
+
+        if ( null === $value ) {
+            return '';
+        }
+
+        if ( ! is_scalar( $value ) ) {
+            return '';
+        }
+
+        return sanitize_textarea_field( (string) $value );
+    }
+
+    /**
+     * Sanitize an array parameter from the request.
+     *
+     * @param \WP_REST_Request $request
+     * @param string           $key
+     * @return array
+     */
+    public static function array_param( \WP_REST_Request $request, string $key ): array {
+        $value = $request->get_param( $key );
+
+        return is_array( $value ) ? self::sanitize_deep( $value ) : [];
+    }
+
     public function register_routes(): void {
-        // -- Auth --
+        // ── Auth ──
         register_rest_route( self::NAMESPACE, '/auth/status', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_auth_status' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/auth/credentials', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'save_credentials' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/auth/url', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_auth_url' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/auth/callback', [
@@ -72,76 +139,76 @@ class Rest_API {
         register_rest_route( self::NAMESPACE, '/auth/disconnect', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'disconnect' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/auth/account', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_account_info' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Providers --
+        // ── Providers ──
         register_rest_route( self::NAMESPACE, '/providers', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_providers' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/providers/(?P<id>[a-z_]+)/fields', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_provider_fields' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/providers/(?P<id>[a-z_]+)/filters', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_provider_filters' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Spreadsheets --
+        // ── Spreadsheets ──
         register_rest_route( self::NAMESPACE, '/spreadsheets', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'list_spreadsheets' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/spreadsheets/(?P<id>[a-zA-Z0-9_-]+)/tabs', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_sheet_tabs' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/sheets/(?P<spreadsheet_id>[a-zA-Z0-9_-]+)/headers/(?P<tab>[^/]+)', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_sheet_headers' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/spreadsheets/create', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'create_spreadsheet' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/spreadsheets/(?P<id>[a-zA-Z0-9_-]+)/tabs', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'create_tab' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Jobs CRUD --
+        // ── Jobs CRUD ──
         register_rest_route( self::NAMESPACE, '/jobs', [
             [
                 'methods'             => 'GET',
                 'callback'            => [ $this, 'get_jobs' ],
-                'permission_callback' => [ $this, 'admin_permission' ],
+                'permission_callback' => [ self::class, 'admin_permission' ],
             ],
             [
                 'methods'             => 'POST',
                 'callback'            => [ $this, 'create_job' ],
-                'permission_callback' => [ $this, 'admin_permission' ],
+                'permission_callback' => [ self::class, 'admin_permission' ],
             ],
         ] );
 
@@ -149,121 +216,109 @@ class Rest_API {
             [
                 'methods'             => 'GET',
                 'callback'            => [ $this, 'get_job' ],
-                'permission_callback' => [ $this, 'admin_permission' ],
+                'permission_callback' => [ self::class, 'admin_permission' ],
             ],
             [
                 'methods'             => 'PUT,PATCH',
                 'callback'            => [ $this, 'update_job' ],
-                'permission_callback' => [ $this, 'admin_permission' ],
+                'permission_callback' => [ self::class, 'admin_permission' ],
             ],
             [
                 'methods'             => 'DELETE',
                 'callback'            => [ $this, 'delete_job' ],
-                'permission_callback' => [ $this, 'admin_permission' ],
+                'permission_callback' => [ self::class, 'admin_permission' ],
             ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/jobs/(?P<id>\d+)/run', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'run_job' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/jobs/(?P<id>\d+)/test-run', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'test_run_job' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/jobs/(?P<id>\d+)/duplicate', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'duplicate_job' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/jobs/(?P<id>\d+)/pause', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'pause_job' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/jobs/(?P<id>\d+)/resume', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'resume_job' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Legacy Sync --
+        // ── Legacy Sync (keep for backward compat) ──
         register_rest_route( self::NAMESPACE, '/export', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'run_export' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        register_rest_route( self::NAMESPACE, '/import', [
-            'methods'             => 'POST',
-            'callback'            => [ $this, 'run_import' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
-        ] );
-
-        // -- Logs --
+        // ── Logs ──
         register_rest_route( self::NAMESPACE, '/logs', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_logs' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
+            'args'                => [
+                'limit' => [
+                    'type'              => 'integer',
+                    'default'           => 50,
+                    'minimum'           => 1,
+                    'maximum'           => self::MAX_LOG_LIMIT,
+                    'sanitize_callback' => 'absint',
+                ],
+                'job_id' => [
+                    'type'              => 'integer',
+                    'sanitize_callback' => 'absint',
+                ],
+                'status' => [
+                    'type' => 'string',
+                    'enum' => [ '', 'success', 'error', 'partial', 'cancelled' ],
+                ],
+            ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/logs/clear', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'clear_logs' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Field Mapper --
+        // ── Field Mapper ──
         register_rest_route( self::NAMESPACE, '/field-mapper/auto-map', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'auto_map_fields' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
         register_rest_route( self::NAMESPACE, '/field-mapper/validate', [
             'methods'             => 'POST',
             'callback'            => [ $this, 'validate_mapping' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
 
-        // -- Scheduler (Lite stubs) --
-        register_rest_route( self::NAMESPACE, '/scheduler/intervals', [
-            'methods'             => 'GET',
-            'callback'            => function () {
-                $schedules = wp_get_schedules();
-                $intervals = [];
-                foreach ( $schedules as $key => $schedule ) {
-                    $intervals[] = [ 'value' => $key, 'label' => $schedule['display'] ];
-                }
-                return rest_ensure_response( $intervals );
-            },
-            'permission_callback' => [ $this, 'admin_permission' ],
-        ] );
-
-        // -- Provider Triggers (Lite stub) --
-        register_rest_route( self::NAMESPACE, '/providers/(?P<id>[a-z_]+)/triggers', [
-            'methods'             => 'GET',
-            'callback'            => function () {
-                return rest_ensure_response( [] );
-            },
-            'permission_callback' => [ $this, 'admin_permission' ],
-        ] );
-
-        // -- Debug --
+        // ── Debug ──
         register_rest_route( self::NAMESPACE, '/debug-report', [
             'methods'             => 'GET',
             'callback'            => [ $this, 'get_debug_report' ],
-            'permission_callback' => [ $this, 'admin_permission' ],
+            'permission_callback' => [ self::class, 'admin_permission' ],
         ] );
     }
 
-    // --- Auth Handlers ---
+    // ─── Auth Handlers ───────────────────────────────────────────────
 
     public function get_auth_status(): \WP_REST_Response {
         $creds = $this->client->get_credentials();
@@ -287,6 +342,7 @@ class Rest_API {
             ], 400 );
         }
 
+        // If secret is empty, keep the existing one (allows updating just the client ID).
         if ( empty( $client_secret ) ) {
             $existing = $this->client->get_credentials();
             if ( ! empty( $existing['client_secret'] ) ) {
@@ -320,19 +376,33 @@ class Rest_API {
     }
 
     public function handle_auth_callback( \WP_REST_Request $request ): \WP_REST_Response {
-        $code = $request->get_param( 'code' );
+        $code  = $request->get_param( 'code' );
+        $state = (string) $request->get_param( 'state' );
+
+        // This endpoint is public by necessity — Google redirects the browser
+        // here without our REST nonce. The single-use `state` token issued in
+        // get_auth_url() is what authenticates the callback, so it is checked
+        // before the code is exchanged for tokens.
+        if ( ! $this->client->verify_oauth_state( $state ) ) {
+            wp_safe_redirect( admin_url(
+                'admin.php?page=pushrow-pro&auth=error&message=' . rawurlencode(
+                    __( 'Authorization could not be verified. Please start the connection again from Settings.', 'pushrow-for-google-sheets' )
+                )
+            ) );
+            exit;
+        }
 
         if ( empty( $code ) ) {
             $error = $request->get_param( 'error' );
-            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-for-google-sheets&auth=error&message=' . urlencode( $error ?? 'Unknown error' ) ) );
+            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-pro&auth=error&message=' . rawurlencode( $error ?: 'Unknown error' ) ) );
             exit;
         }
 
         try {
             $this->client->handle_auth_callback( $code );
-            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-for-google-sheets&auth=success' ) );
+            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-pro&auth=success' ) );
         } catch ( \Exception $e ) {
-            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-for-google-sheets&auth=error&message=' . urlencode( $e->getMessage() ) ) );
+            wp_safe_redirect( admin_url( 'admin.php?page=pushrow-pro&auth=error&message=' . rawurlencode( $e->getMessage() ) ) );
         }
         exit;
     }
@@ -358,19 +428,52 @@ class Rest_API {
         ] );
     }
 
-    // --- Provider Handlers ---
+    // ─── Provider Handlers ───────────────────────────────────────────
 
     public function get_providers(): \WP_REST_Response {
         $providers = [];
         foreach ( $this->engine->get_providers() as $provider ) {
-            $providers[] = [
+            $entry = [
                 'id'          => $provider->get_id(),
                 'label'       => $provider->get_label(),
                 'description' => $provider->get_description(),
                 'icon'        => $provider->get_icon(),
             ];
-        }
 
+            // For posts provider, include available post types so the UI can show
+            // individual cards for Posts, Pages and, in Pro, custom post types.
+            if ( 'posts' === $provider->get_id() ) {
+                $pt_list = [];
+                foreach ( Posts_Provider::allowed_post_types() as $name ) {
+                    $pt = get_post_type_object( $name );
+                    // Skip attachment and product (handled by WC Products provider).
+                    if ( ! $pt || in_array( $pt->name, [ 'attachment', 'product' ], true ) ) {
+                        continue;
+                    }
+                    $icon = 'dashicons-admin-post';
+                    if ( 'page' === $pt->name ) {
+                        $icon = 'dashicons-admin-page';
+                    } elseif ( ! in_array( $pt->name, [ 'post', 'page' ], true ) ) {
+                        $menu_icon = $pt->menu_icon;
+                        $icon      = ( $menu_icon && strpos( $menu_icon, 'dashicons-' ) === 0 )
+                            ? $menu_icon
+                            : 'dashicons-admin-generic';
+                    }
+                    $pt_list[] = [
+                        'value'       => $pt->name,
+                        'label'       => $pt->label,
+                        'icon'        => $icon,
+                        'description' => $pt->description ?: sprintf(
+                            __( 'Sync %s with Google Sheets.', 'pushrow-for-google-sheets' ),
+                            $pt->label
+                        ),
+                    ];
+                }
+                $entry['post_types'] = $pt_list;
+            }
+
+            $providers[] = $entry;
+        }
         return new \WP_REST_Response( $providers );
     }
 
@@ -380,10 +483,24 @@ class Rest_API {
             return new \WP_REST_Response( [ 'message' => 'Provider not found.' ], 404 );
         }
 
+        /**
+         * Short-circuits the field list for a provider whose fields depend on
+         * the request, such as a database table's columns in PushRow Pro.
+         *
+         * @param array|null                  $fields   Null to use the provider's fields.
+         * @param \PushRowPro\Providers\Data_Provider $provider
+         * @param \WP_REST_Request            $request
+         */
+        $custom = apply_filters( 'pushrow_pro_rest_provider_fields', null, $provider, $request );
+        if ( is_array( $custom ) ) {
+            return new \WP_REST_Response( $custom );
+        }
+
         $fields  = $provider->get_fields();
         $form_id = $request->get_param( 'form_id' );
 
         if ( ! empty( $form_id ) ) {
+            // Resolve form name from the provider's filter options.
             $form_label = null;
             foreach ( $provider->get_filters() as $filter ) {
                 if ( 'form_id' === $filter['key'] ) {
@@ -417,17 +534,18 @@ class Rest_API {
         return new \WP_REST_Response( $provider->get_filters() );
     }
 
-    // --- Spreadsheet Handlers ---
+    // ─── Spreadsheet Handlers ────────────────────────────────────────
 
     public function list_spreadsheets(): \WP_REST_Response {
         try {
-            $cached = get_transient( 'pushrow_spreadsheet_list' );
+            // Check transient cache first.
+            $cached = get_transient( 'pushrow_pro_spreadsheet_list' );
             if ( false !== $cached ) {
                 return new \WP_REST_Response( $cached );
             }
 
             $sheets = $this->client->list_spreadsheets();
-            set_transient( 'pushrow_spreadsheet_list', $sheets, 5 * MINUTE_IN_SECONDS );
+            set_transient( 'pushrow_pro_spreadsheet_list', $sheets, 5 * MINUTE_IN_SECONDS );
 
             return new \WP_REST_Response( $sheets );
         } catch ( \Exception $e ) {
@@ -453,7 +571,8 @@ class Rest_API {
 
             $spreadsheet_id = $this->client->create_spreadsheet( $title );
 
-            delete_transient( 'pushrow_spreadsheet_list' );
+            // Clear cache so the new spreadsheet shows in the list.
+            delete_transient( 'pushrow_pro_spreadsheet_list' );
 
             return new \WP_REST_Response( [
                 'success' => true,
@@ -492,7 +611,7 @@ class Rest_API {
             $tab            = sanitize_text_field( $request->get_param( 'tab' ) );
             $range          = $tab . '!1:1';
 
-            $values  = $this->client->get_values( $spreadsheet_id, $range );
+            $values = $this->client->get_values( $spreadsheet_id, $range );
             $headers = ! empty( $values[0] ) ? $values[0] : [];
 
             return new \WP_REST_Response( [
@@ -504,7 +623,7 @@ class Rest_API {
         }
     }
 
-    // --- Jobs CRUD ---
+    // ─── Jobs CRUD ───────────────────────────────────────────────────
 
     public function get_jobs( \WP_REST_Request $request ): \WP_REST_Response {
         $args = [
@@ -519,10 +638,7 @@ class Rest_API {
         $data = [];
 
         foreach ( $jobs as $job ) {
-            $item = $job->to_array();
-            $item['direction_label'] = $job->get_direction_label();
-            $item['next_run']        = null;
-            $data[] = $item;
+            $data[] = $this->job_data( $job );
         }
 
         return new \WP_REST_Response( $data );
@@ -534,22 +650,30 @@ class Rest_API {
             return new \WP_REST_Response( [ 'message' => 'Job not found.' ], 404 );
         }
 
-        $data                    = $job->to_array();
-        $data['next_run']        = null;
-        $data['direction_label'] = $job->get_direction_label();
+        return new \WP_REST_Response( $this->job_data( $job ) );
+    }
 
-        return new \WP_REST_Response( $data );
+    /**
+     * A job as the admin app receives it.
+     */
+    private function job_data( Job $job ): array {
+        $data                    = $job->to_array();
+        $data['direction_label'] = $job->get_direction_label();
+        $data['next_run']        = null;
+
+        /**
+         * Filters a job's REST data. PushRow Pro fills in the next scheduled run.
+         *
+         * @param array $data
+         * @param Job   $job
+         */
+        return (array) apply_filters( 'pushrow_pro_rest_job', $data, $job );
     }
 
     public function create_job( \WP_REST_Request $request ): \WP_REST_Response {
         $job = $this->build_job_from_request( $request );
 
-        // Force Lite restrictions.
-        $job->set_schedule_interval( 'none' );
-        $job->set_realtime_enabled( false );
-        $job->set_realtime_triggers( [] );
-
-        $errors = $job->validate();
+        $errors = $this->validate_job( $job, true );
         if ( ! empty( $errors ) ) {
             return new \WP_REST_Response( [
                 'success' => false,
@@ -558,6 +682,9 @@ class Rest_API {
         }
 
         $job = $this->job_repo->save( $job );
+
+        /** This action is documented in includes/admin/class-rest-api.php */
+        do_action( 'pushrow_pro_job_saved', $job, 'create' );
 
         return new \WP_REST_Response( [
             'success' => true,
@@ -573,14 +700,10 @@ class Rest_API {
             return new \WP_REST_Response( [ 'message' => 'Job not found.' ], 404 );
         }
 
-        $updated = $this->build_job_from_request( $request, $job );
+        $direction = $job->get_direction();
+        $updated   = $this->build_job_from_request( $request, $job );
 
-        // Force Lite restrictions.
-        $updated->set_schedule_interval( 'none' );
-        $updated->set_realtime_enabled( false );
-        $updated->set_realtime_triggers( [] );
-
-        $errors = $updated->validate();
+        $errors = $this->validate_job( $updated, $updated->get_direction() !== $direction );
         if ( ! empty( $errors ) ) {
             return new \WP_REST_Response( [
                 'success' => false,
@@ -590,6 +713,9 @@ class Rest_API {
 
         $this->job_repo->save( $updated );
 
+        /** This action is documented in includes/admin/class-rest-api.php */
+        do_action( 'pushrow_pro_job_saved', $updated, 'update' );
+
         return new \WP_REST_Response( [
             'success' => true,
             'job'     => $updated->to_array(),
@@ -598,7 +724,15 @@ class Rest_API {
 
     public function delete_job( \WP_REST_Request $request ): \WP_REST_Response {
         $id = (int) $request->get_param( 'id' );
+
         $this->job_repo->delete( $id );
+
+        /**
+         * Fires after a job is deleted. PushRow Pro removes its schedule here.
+         *
+         * @param int $id Job ID.
+         */
+        do_action( 'pushrow_pro_job_deleted', $id );
 
         return new \WP_REST_Response( [ 'success' => true ] );
     }
@@ -621,7 +755,8 @@ class Rest_API {
             return new \WP_REST_Response( [ 'message' => 'Job not found.' ], 404 );
         }
 
-        $limit  = (int) ( $request->get_param( 'limit' ) ?: 10 );
+        // A "test run" must stay small — it is not an alternate full-sync path.
+        $limit  = min( self::MAX_TEST_ROWS, max( 1, (int) ( $request->get_param( 'limit' ) ?: 10 ) ) );
         $result = $this->engine->run_job( $job, $limit );
 
         return new \WP_REST_Response( array_merge( $result, [ 'test_run' => true, 'limit' => $limit ] ) );
@@ -648,6 +783,9 @@ class Rest_API {
         $job->set_status( Job::STATUS_PAUSED );
         $this->job_repo->save( $job );
 
+        /** This action is documented in includes/admin/class-rest-api.php */
+        do_action( 'pushrow_pro_job_saved', $job, 'pause' );
+
         return new \WP_REST_Response( [ 'success' => true, 'status' => 'paused' ] );
     }
 
@@ -659,6 +797,15 @@ class Rest_API {
 
         $job->set_status( Job::STATUS_ACTIVE );
         $this->job_repo->save( $job );
+
+        /**
+         * Fires after a job is created, updated, paused or resumed. PushRow Pro
+         * keeps the job's schedule in step here.
+         *
+         * @param Job    $job
+         * @param string $context create, update, pause or resume.
+         */
+        do_action( 'pushrow_pro_job_saved', $job, 'resume' );
 
         return new \WP_REST_Response( [ 'success' => true, 'status' => 'active' ] );
     }
@@ -696,7 +843,7 @@ class Rest_API {
             $job->set_sheet_tab_name( sanitize_text_field( $params['sheet_tab_name'] ) );
         }
         if ( isset( $params['field_mapping'] ) ) {
-            $job->set_field_mapping( is_array( $params['field_mapping'] ) ? $params['field_mapping'] : [] );
+            $job->set_field_mapping( is_array( $params['field_mapping'] ) ? self::sanitize_deep( $params['field_mapping'] ) : [] );
         }
         if ( isset( $params['unique_key'] ) ) {
             $job->set_unique_key( sanitize_text_field( $params['unique_key'] ) );
@@ -714,22 +861,51 @@ class Rest_API {
             $job->set_clear_before_sync( (bool) $params['clear_before_sync'] );
         }
         if ( isset( $params['filters'] ) ) {
-            $job->set_filters( is_array( $params['filters'] ) ? $params['filters'] : [] );
+            $job->set_filters( is_array( $params['filters'] ) ? self::sanitize_deep( $params['filters'] ) : [] );
         }
+
+        /**
+         * Fires after the core fields are read from a job request, so an
+         * extension can read its own. PushRow Pro reads the schedule, real-time,
+         * import target and webhook fields here.
+         *
+         * @param Job   $job    The job being built (new, or the stored job being updated).
+         * @param array $params The request's parameters.
+         */
+        do_action( 'pushrow_pro_rest_build_job', $job, $params );
 
         return $job;
     }
 
-    // --- Legacy Sync Handlers ---
+    /**
+     * Validate a job before it is saved.
+     *
+     * @param Job  $job
+     * @param bool $check_direction Also confirm this site can run the job's
+     *                              direction: for new jobs and changed directions.
+     * @return string[] Error messages.
+     */
+    private function validate_job( Job $job, bool $check_direction ): array {
+        $direction = $job->get_direction();
+
+        // A known direction this site can't run gets that answer, not field errors.
+        if ( $check_direction && Job::DIR_SHEET_TO_WP === $direction && ! $this->engine->supports_direction( $direction ) ) {
+            return [ __( 'Importing from Google Sheets into WordPress needs PushRow Pro.', 'pushrow-for-google-sheets' ) ];
+        }
+
+        return $job->validate();
+    }
+
+    // ─── Legacy Sync Handlers ────────────────────────────────────────
 
     public function run_export( \WP_REST_Request $request ): \WP_REST_Response {
         $profile = [
             'provider_id'         => sanitize_text_field( $request->get_param( 'provider_id' ) ),
             'spreadsheet_id'      => sanitize_text_field( $request->get_param( 'spreadsheet_id' ) ),
             'sheet_title'         => sanitize_text_field( $request->get_param( 'sheet_title' ) ),
-            'fields'              => $request->get_param( 'fields' ) ?: [],
-            'filters'             => $request->get_param( 'filters' ) ?: [],
-            'per_page'            => (int) ( $request->get_param( 'per_page' ) ?: 1000 ),
+            'fields'              => self::array_param( $request, 'fields' ),
+            'filters'             => self::array_param( $request, 'filters' ),
+            'per_page'            => min( 5000, max( 1, (int) ( $request->get_param( 'per_page' ) ?: 1000 ) ) ),
             'clear_before_export' => (bool) $request->get_param( 'clear_before_export' ),
         ];
 
@@ -737,22 +913,11 @@ class Rest_API {
         return new \WP_REST_Response( $result, $result['success'] ? 200 : 400 );
     }
 
-    public function run_import( \WP_REST_Request $request ): \WP_REST_Response {
-        $profile = [
-            'provider_id'    => sanitize_text_field( $request->get_param( 'provider_id' ) ),
-            'spreadsheet_id' => sanitize_text_field( $request->get_param( 'spreadsheet_id' ) ),
-            'sheet_title'    => sanitize_text_field( $request->get_param( 'sheet_title' ) ),
-            'field_map'      => $request->get_param( 'field_map' ) ?: [],
-        ];
-
-        $result = $this->engine->import( $profile );
-        return new \WP_REST_Response( $result, $result['success'] ? 200 : 400 );
-    }
-
-    // --- Log Handlers ---
+    // ─── Log Handlers ────────────────────────────────────────────────
 
     public function get_logs( \WP_REST_Request $request ): \WP_REST_Response {
-        $limit = (int) ( $request->get_param( 'limit' ) ?: 50 );
+        // Clamped so a hand-crafted request cannot ask for the whole table.
+        $limit = min( self::MAX_LOG_LIMIT, max( 1, (int) ( $request->get_param( 'limit' ) ?: 50 ) ) );
         $type  = sanitize_text_field( $request->get_param( 'type' ) ?: '' );
         $args  = [
             'job_id'    => (int) $request->get_param( 'job_id' ),
@@ -771,7 +936,7 @@ class Rest_API {
         return new \WP_REST_Response( [ 'success' => true ] );
     }
 
-    // --- Field Mapper Handlers ---
+    // ─── Field Mapper Handlers ───────────────────────────────────────
 
     public function auto_map_fields( \WP_REST_Request $request ): \WP_REST_Response {
         if ( ! $this->field_mapper ) {
@@ -779,7 +944,7 @@ class Rest_API {
         }
 
         $provider_id = sanitize_text_field( $request->get_param( 'provider_id' ) );
-        $headers     = $request->get_param( 'headers' ) ?: [];
+        $headers     = self::array_param( $request, 'headers' );
 
         $provider = $this->engine->get_provider( $provider_id );
         if ( ! $provider ) {
@@ -800,7 +965,7 @@ class Rest_API {
         }
 
         $provider_id = sanitize_text_field( $request->get_param( 'provider_id' ) );
-        $mapping     = $request->get_param( 'mapping' ) ?: [];
+        $mapping     = self::array_param( $request, 'mapping' );
         $direction   = sanitize_text_field( $request->get_param( 'direction' ) ?: 'import' );
 
         $provider = $this->engine->get_provider( $provider_id );
@@ -813,7 +978,7 @@ class Rest_API {
         return new \WP_REST_Response( $result );
     }
 
-    // --- Debug Report ---
+    // ─── Debug Report ────────────────────────────────────────────────
 
     public function get_debug_report(): \WP_REST_Response {
         global $wpdb;
@@ -824,16 +989,18 @@ class Rest_API {
         return new \WP_REST_Response( [
             'php_version'      => PHP_VERSION,
             'wp_version'       => get_bloginfo( 'version' ),
-            'plugin_version'   => PUSHROW_VERSION,
-            'is_lite'          => true,
+            'plugin_version'   => PUSHROW_PRO_VERSION,
+            'edition'          => Edition::name(),
             'is_connected'     => $this->client->is_connected(),
             'connected_email'  => $this->client->get_connected_email(),
             'total_jobs'       => $job_count,
             'active_jobs'      => $active,
-            'max_jobs'         => -1,
             'db_prefix'        => $wpdb->prefix,
             'memory_limit'     => ini_get( 'memory_limit' ),
             'max_execution'    => ini_get( 'max_execution_time' ),
+            'action_scheduler' => function_exists( 'as_schedule_recurring_action' ),
+            'woocommerce'      => class_exists( 'WooCommerce' ),
+            'acf'              => class_exists( 'ACF' ),
         ] );
     }
 }

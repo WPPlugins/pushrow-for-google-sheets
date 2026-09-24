@@ -5,18 +5,24 @@
  * Handles OAuth 2.0 authentication, token management, and all
  * Sheets API operations (read, write, append, batch update, create).
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
 class Google_Sheets_Client {
 
     /** Option keys for storing credentials and tokens. */
-    const OPTION_CREDENTIALS = 'pushrow_google_credentials';
-    const OPTION_ACCESS_TOKEN = 'pushrow_google_access_token';
+    const OPTION_CREDENTIALS = 'pushrow_pro_google_credentials';
+    const OPTION_ACCESS_TOKEN = 'pushrow_pro_google_access_token';
+
+    /** Transient key holding the pending OAuth state token. */
+    const TRANSIENT_OAUTH_STATE = 'pushrow_pro_oauth_state';
+
+    /** How long a pending OAuth state stays valid. */
+    const OAUTH_STATE_TTL = 900; // 15 minutes.
 
     /** Google API scopes. */
     const SCOPES = [
@@ -108,19 +114,19 @@ class Google_Sheets_Client {
 
         if ( ! class_exists( '\Google\Client' ) ) {
             throw new \Exception(
-                esc_html__( 'Google API Client library is not installed. Please run composer install.', 'pushrow-for-google-sheets' )
+                __( 'Google API Client library is not installed. Please run composer install.', 'pushrow-for-google-sheets' )
             );
         }
 
         $creds = $this->get_credentials();
         if ( empty( $creds['client_id'] ) || empty( $creds['client_secret'] ) ) {
             throw new \Exception(
-                esc_html__( 'Google API credentials are not configured.', 'pushrow-for-google-sheets' )
+                __( 'Google API credentials are not configured.', 'pushrow-for-google-sheets' )
             );
         }
 
         $this->client = new \Google\Client();
-        $this->client->setApplicationName( 'Pushrow for Google Sheets' );
+        $this->client->setApplicationName( 'PushRow for Google Sheets Pro' );
         $this->client->setClientId( $creds['client_id'] );
         $this->client->setClientSecret( $creds['client_secret'] );
         $this->client->setRedirectUri( $this->get_redirect_uri() );
@@ -155,12 +161,66 @@ class Google_Sheets_Client {
     /**
      * Generate the Google OAuth authorization URL.
      *
+     * A single-use `state` token is generated and stored server-side. Google
+     * echoes it back to the callback, which is a public endpoint (the browser
+     * arrives from Google without our REST nonce). Verifying the state is what
+     * proves the callback belongs to an authorization this site actually
+     * started — without it, anyone could POST an attacker-owned auth code to
+     * the callback and bind the site to their Google account.
+     *
      * @return string
      * @throws \Exception
      */
     public function get_auth_url(): string {
         $client = $this->get_client();
+        $client->setState( $this->create_oauth_state() );
+
         return $client->createAuthUrl();
+    }
+
+    /**
+     * Create and persist a single-use OAuth state token.
+     *
+     * @return string The raw token to send to Google.
+     */
+    private function create_oauth_state(): string {
+        $token = wp_generate_password( 40, false );
+
+        set_transient(
+            self::TRANSIENT_OAUTH_STATE,
+            [
+                'hash'    => hash( 'sha256', $token ),
+                'user_id' => get_current_user_id(),
+            ],
+            self::OAUTH_STATE_TTL
+        );
+
+        return $token;
+    }
+
+    /**
+     * Verify the `state` value returned by Google against the stored token.
+     *
+     * The state is consumed on the first check, so a replayed callback fails.
+     *
+     * @param string $state State value from the callback request.
+     * @return bool
+     */
+    public function verify_oauth_state( string $state ): bool {
+        $stored = get_transient( self::TRANSIENT_OAUTH_STATE );
+        delete_transient( self::TRANSIENT_OAUTH_STATE );
+
+        if ( empty( $stored['hash'] ) || '' === $state ) {
+            return false;
+        }
+
+        if ( ! hash_equals( $stored['hash'], hash( 'sha256', $state ) ) ) {
+            return false;
+        }
+
+        // The administrator who started the flow must still be allowed to connect.
+        return ! empty( $stored['user_id'] )
+            && user_can( (int) $stored['user_id'], 'manage_options' );
     }
 
     /**
@@ -176,7 +236,7 @@ class Google_Sheets_Client {
 
         if ( isset( $token['error'] ) ) {
             throw new \Exception(
-                sprintf( 'Google OAuth error: %s', esc_html( $token['error_description'] ?? $token['error'] ) )
+                sprintf( 'Google OAuth error: %s', $token['error_description'] ?? $token['error'] )
             );
         }
 
@@ -221,21 +281,53 @@ class Google_Sheets_Client {
         }
 
         $token = json_decode( $decrypted, true );
-        return is_array( $token ) ? $token : null;
+        if ( ! is_array( $token ) ) {
+            return null;
+        }
+
+        // Transparently upgrade tokens stored in the pre-HMAC format.
+        if ( 0 !== strpos( (string) $stored, 'v2|' ) ) {
+            $this->save_access_token( $token );
+        }
+
+        return $token;
     }
 
     /**
-     * Encrypt data using OpenSSL with WP auth salt as key.
+     * Derive the encryption key from the site's auth salt.
+     */
+    private static function encryption_key(): string {
+        return hash( 'sha256', wp_salt( 'auth' ), true );
+    }
+
+    /**
+     * Derive a separate key for the integrity tag.
+     *
+     * Signing and encrypting with the same key is avoidable, so the MAC key is
+     * derived from a different salt.
+     */
+    private static function mac_key(): string {
+        return hash( 'sha256', wp_salt( 'secure_auth' ) . '|pushrow-token-mac', true );
+    }
+
+    /**
+     * Encrypt data using AES-256-CBC with an appended HMAC.
+     *
+     * The tag lets decrypt_data() reject modified ciphertext instead of
+     * returning attacker-influenced plaintext (CBC alone is malleable).
      *
      * @param string $data
      * @return string Base64-encoded encrypted string.
      */
     private static function encrypt_data( string $data ): string {
-        $key    = hash( 'sha256', wp_salt( 'auth' ), true );
-        $iv     = openssl_random_pseudo_bytes( 16 );
-        $cipher = openssl_encrypt( $data, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+        $iv      = openssl_random_pseudo_bytes( 16 );
+        $cipher  = openssl_encrypt( $data, 'aes-256-cbc', self::encryption_key(), OPENSSL_RAW_DATA, $iv );
+        $payload = $iv . $cipher;
+        $mac     = hash_hmac( 'sha256', $payload, self::mac_key(), true );
 
-        return base64_encode( $iv . $cipher );
+        // 'v2|' marks the authenticated format; older values decrypt via the
+        // legacy path below so existing connections keep working.
+        return 'v2|' . base64_encode( $payload . $mac );
     }
 
     /**
@@ -245,16 +337,32 @@ class Google_Sheets_Client {
      * @return string|false
      */
     private static function decrypt_data( string $data ) {
-        $raw = base64_decode( $data, true );
+        $is_v2 = 0 === strpos( $data, 'v2|' );
+        $raw   = base64_decode( $is_v2 ? substr( $data, 3 ) : $data, true );
+
         if ( false === $raw || strlen( $raw ) < 17 ) {
             return false;
         }
 
-        $key    = hash( 'sha256', wp_salt( 'auth' ), true );
+        if ( $is_v2 ) {
+            if ( strlen( $raw ) < 49 ) { // 16 IV + 1 block + 32 MAC.
+                return false;
+            }
+
+            $mac     = substr( $raw, -32 );
+            $payload = substr( $raw, 0, -32 );
+
+            if ( ! hash_equals( hash_hmac( 'sha256', $payload, self::mac_key(), true ), $mac ) ) {
+                return false;
+            }
+
+            $raw = $payload;
+        }
+
         $iv     = substr( $raw, 0, 16 );
         $cipher = substr( $raw, 16 );
 
-        return openssl_decrypt( $cipher, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+        return openssl_decrypt( $cipher, 'aes-256-cbc', self::encryption_key(), OPENSSL_RAW_DATA, $iv );
     }
 
     /**
@@ -733,6 +841,13 @@ class Google_Sheets_Client {
         }
         if ( '' === $value ) {
             return '';
+        }
+
+        // A plain number cannot be a formula, so negative and signed numeric
+        // values stay numeric. Without this, every "-12.50" in an export
+        // arrived in the sheet as the text "'-12.50" and stopped summing.
+        if ( is_numeric( $value ) ) {
+            return $value;
         }
 
         $first_char = $value[0];

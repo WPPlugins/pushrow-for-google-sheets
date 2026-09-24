@@ -5,19 +5,19 @@
  * Adds a "Google Sheets" tab to the CF7 form editor,
  * allowing per-form spreadsheet connection and field mapping.
  *
- * @package Pushrow\Integrations
+ * @package PushRowPro\Integrations
  */
 
-namespace Pushrow\Integrations;
+namespace PushRowPro\Integrations;
 
-use Pushrow\Google_Sheets_Client;
+use PushRowPro\Google_Sheets_Client;
 
 defined( 'ABSPATH' ) || exit;
 
 class CF7_Sheets {
 
 	/** Post meta key for storing settings. */
-	const META_KEY = '_pushrow_settings';
+	const META_KEY = '_pushrow_pro_settings';
 
 	/**
 	 * Initialize hooks.
@@ -69,7 +69,7 @@ class CF7_Sheets {
 	 * @return array
 	 */
 	public function add_editor_panel( $panels ): array {
-		$panels['pushrow-for-google-sheets'] = [
+		$panels['pushrow-pro'] = [
 			'title'    => esc_html__( 'Google Sheets', 'pushrow-for-google-sheets' ),
 			'callback' => [ $this, 'render_panel' ],
 		];
@@ -91,9 +91,9 @@ class CF7_Sheets {
 		if ( ! $client->is_connected() ) {
 			printf(
 				'<div class="notice notice-warning inline" style="padding:12px"><p><strong>%s</strong></p><p><a href="%s" class="button">%s</a></p></div>',
-				esc_html__( 'Google account not connected. Connect your Google account in Pushrow settings first.', 'pushrow-for-google-sheets' ),
-				esc_url( admin_url( 'admin.php?page=pushrow-for-google-sheets#/settings' ) ),
-				esc_html__( 'Go to Pushrow Settings', 'pushrow-for-google-sheets' )
+				esc_html__( 'Google account not connected. Connect your Google account in PushRow Pro settings first.', 'pushrow-for-google-sheets' ),
+				esc_url( admin_url( 'admin.php?page=pushrow-pro#/settings' ) ),
+				esc_html__( 'Go to PushRow Pro Settings', 'pushrow-for-google-sheets' )
 			);
 			return;
 		}
@@ -102,7 +102,7 @@ class CF7_Sheets {
 
 		// Enable toggle.
 		printf(
-			'<p><label><input type="checkbox" name="pushrow[enable]" value="1" %s /> %s</label></p>',
+			'<p><label><input type="checkbox" name="pushrow_pro[enable]" value="1" %s /> %s</label></p>',
 			checked( $settings['enable'] ?? '', '1', false ),
 			esc_html__( 'Enable Google Sheets Sync', 'pushrow-for-google-sheets' )
 		);
@@ -113,7 +113,7 @@ class CF7_Sheets {
 			$settings['spreadsheet_id'] ?? '',
 			$settings['spreadsheet_name'] ?? '',
 			$settings['sheet_tab_name'] ?? 'Sheet1',
-			'pushrow-for-google-sheets'
+			'pushrow-pro'
 		);
 		echo '</div>';
 
@@ -130,14 +130,14 @@ class CF7_Sheets {
 
 		// Include metadata.
 		printf(
-			'<p style="margin-top:15px"><label><input type="checkbox" name="pushrow[include_meta]" value="1" %s /> %s</label></p>',
+			'<p style="margin-top:15px"><label><input type="checkbox" name="pushrow_pro[include_meta]" value="1" %s /> %s</label></p>',
 			checked( $settings['include_meta'] ?? '', '1', false ),
 			esc_html__( 'Include Entry Date and IP Address', 'pushrow-for-google-sheets' )
 		);
 
 		// Skip mail option.
 		printf(
-			'<p style="margin-top:8px"><label><input type="checkbox" name="pushrow[skip_mail]" value="1" %s /> %s</label></p>',
+			'<p style="margin-top:8px"><label><input type="checkbox" name="pushrow_pro[skip_mail]" value="1" %s /> %s</label></p>',
 			checked( $settings['skip_mail'] ?? '', '1', false ),
 			esc_html__( 'Skip CF7 email notification (show success message even without email)', 'pushrow-for-google-sheets' )
 		);
@@ -181,12 +181,12 @@ class CF7_Sheets {
 			echo '<tr>';
 			echo '<td><code>[' . esc_html( $tag_name ) . ']</code></td>';
 			printf(
-				'<td><input type="text" name="pushrow[field_map][%s][column]" value="%s" class="regular-text" style="width:100%%"></td>',
+				'<td><input type="text" name="pushrow_pro[field_map][%s][column]" value="%s" class="regular-text" style="width:100%%"></td>',
 				esc_attr( $tag_name ),
 				esc_attr( $saved_col )
 			);
 			printf(
-				'<td><input type="checkbox" name="pushrow[field_map][%s][enabled]" value="1" %s></td>',
+				'<td><input type="checkbox" name="pushrow_pro[field_map][%s][enabled]" value="1" %s></td>',
 				esc_attr( $tag_name ),
 				checked( $saved_on, '1', false )
 			);
@@ -203,11 +203,11 @@ class CF7_Sheets {
 	 */
 	public function save_settings( $contact_form ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- CF7 handles nonce.
-		if ( ! isset( $_POST['pushrow-for-google-sheets'] ) || ! is_array( $_POST['pushrow-for-google-sheets'] ) ) {
+		if ( ! isset( $_POST['pushrow-pro'] ) || ! is_array( $_POST['pushrow-pro'] ) ) {
 			return;
 		}
 
-		$raw      = wp_unslash( $_POST['pushrow-for-google-sheets'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$raw      = wp_unslash( $_POST['pushrow-pro'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		$settings = [];
 
 		$settings['enable']           = ! empty( $raw['enable'] ) ? '1' : '';
@@ -246,10 +246,10 @@ class CF7_Sheets {
 		}
 
 		wp_enqueue_script(
-			'pushrow_form_integration',
-			PUSHROW_PLUGIN_URL . 'assets/js/pushrow-form-integration.js',
+			'pushrow_pro_form_integration',
+			PUSHROW_PRO_PLUGIN_URL . 'assets/js/pushrow-pro-form-integration.js',
 			[ 'jquery' ],
-			PUSHROW_VERSION . '.' . time(),
+			PUSHROW_PRO_VERSION . '.' . time(),
 			true
 		);
 	}
@@ -319,7 +319,7 @@ class CF7_Sheets {
 				$headers = array_merge( $headers, [ 'Date', 'IP' ] );
 				$row     = array_merge( $row, [
 					current_time( 'mysql' ),
-					isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
+					$_SERVER['REMOTE_ADDR'] ?? '',
 				] );
 			}
 
@@ -329,8 +329,8 @@ class CF7_Sheets {
 
 			Form_Sheets_Handler::send_to_sheet( $spreadsheet_id, $sheet_tab, $headers, $row );
 
-		} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
-			// Silently fail — CF7 form submission should not be interrupted by sync errors.
+		} catch ( \Throwable $e ) {
+			error_log( 'PushRow Pro CF7 Error: ' . $e->getMessage() );
 		}
 	}
 

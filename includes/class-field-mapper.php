@@ -5,10 +5,10 @@
  * Manages the mapping between Google Sheet columns and WordPress data fields.
  * Supports auto-detection, custom mapping profiles, and field transformations.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -225,7 +225,6 @@ class Field_Mapper {
         $dupes = array_filter( array_count_values( $mapped_fields ), fn( $count ) => $count > 1 );
         if ( ! empty( $dupes ) ) {
             $warnings[] = sprintf(
-                /* translators: %s: comma-separated list of duplicate field names */
                 __( 'Duplicate field mappings detected: %s. Only the last column will be used.', 'pushrow-for-google-sheets' ),
                 implode( ', ', array_keys( $dupes ) )
             );

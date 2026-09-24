@@ -5,10 +5,10 @@
  * Every data type (posts, WC orders, forms, etc.) implements this
  * interface so the Sync Engine can work with them uniformly.
  *
- * @package Pushrow\Providers
+ * @package PushRowPro\Providers
  */
 
-namespace Pushrow\Providers;
+namespace PushRowPro\Providers;
 
 defined( 'ABSPATH' ) || exit;
 

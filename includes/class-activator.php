@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Activator (Lite).
+ * Plugin Activator.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -26,8 +26,14 @@ class Activator {
         self::migrate_profiles_to_jobs();
 
         // Store plugin version for upgrade routines.
-        update_option( 'pushrow_version', PUSHROW_VERSION );
-        update_option( 'pushrow_activated_at', current_time( 'mysql' ) );
+        update_option( 'pushrow_pro_version', PUSHROW_PRO_VERSION );
+        update_option( 'pushrow_pro_activated_at', current_time( 'mysql' ) );
+
+        /**
+         * Fires after the core tables and options are in place, on activation
+         * and after an update. PushRow Pro creates its own tables here.
+         */
+        do_action( 'pushrow_pro_activated' );
 
         // Flush rewrite rules for REST API.
         flush_rewrite_rules();
@@ -37,7 +43,7 @@ class Activator {
      * Migrate legacy sync profiles (stored in wp_options) to the new jobs table.
      */
     private static function migrate_profiles_to_jobs(): void {
-        $profiles = get_option( 'pushrow_profiles', [] );
+        $profiles = get_option( 'pushrow_pro_profiles', [] );
         if ( empty( $profiles ) || ! is_array( $profiles ) ) {
             return;
         }
@@ -65,7 +71,7 @@ class Activator {
                 'spreadsheet_id'    => $profile['spreadsheet_id'] ?? '',
                 'sheet_tab_name'    => $profile['sheet_title'] ?? 'Sheet1',
                 'field_mapping'     => wp_json_encode( $field_mapping ),
-                'schedule_interval' => 'none',
+                'schedule_interval' => $profile['schedule_interval'] ?? 'none',
                 'status'            => Job::STATUS_ACTIVE,
                 'clear_before_sync' => ! empty( $profile['clear_before_export'] ) ? 1 : 0,
             ] );
@@ -73,7 +79,7 @@ class Activator {
             $repo->save( $job );
         }
 
-        delete_option( 'pushrow_profiles' );
+        delete_option( 'pushrow_pro_profiles' );
     }
 
     /**
@@ -82,7 +88,7 @@ class Activator {
     private static function create_cf7_table(): void {
         global $wpdb;
 
-        $table   = $wpdb->prefix . 'pushrow_cf7_submissions';
+        $table   = $wpdb->prefix . 'pushrow_pro_cf7_submissions';
         $charset = $wpdb->get_charset_collate();
 
         $sql = "CREATE TABLE {$table} (
@@ -102,5 +108,4 @@ class Activator {
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         dbDelta( $sql );
     }
-
 }

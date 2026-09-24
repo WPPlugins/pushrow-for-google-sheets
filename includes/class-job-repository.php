@@ -3,16 +3,25 @@
  * Job Repository.
  *
  * Handles all database operations for sync jobs using the
- * wp_pushrow_jobs custom table.
+ * wp_pushrow_pro_jobs custom table.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
 class Job_Repository {
+
+    /**
+     * Autoloaded option caching whether any realtime/scheduled jobs exist.
+     *
+     * Realtime_Sync and Scheduler both ran a SELECT on every single request —
+     * including front-end page views — just to discover there was nothing to
+     * hook. These flags answer that question without touching the jobs table.
+     */
+    const OPTION_FLAGS = 'pushrow_pro_job_flags';
 
     /**
      * Get the full table name (with WP prefix).
@@ -21,7 +30,82 @@ class Job_Repository {
      */
     public static function table_name(): string {
         global $wpdb;
-        return $wpdb->prefix . 'pushrow_jobs';
+        return $wpdb->prefix . 'pushrow_pro_jobs';
+    }
+
+    /**
+     * Whether any active job has real-time sync enabled.
+     */
+    public function has_realtime_jobs(): bool {
+        return (bool) $this->get_flag( 'realtime' );
+    }
+
+    /**
+     * Whether any active job runs on a schedule.
+     */
+    public function has_scheduled_jobs(): bool {
+        return (bool) $this->get_flag( 'scheduled' );
+    }
+
+    /**
+     * Read a cached flag, computing the full set on a cache miss.
+     *
+     * @param string $key
+     * @return bool
+     */
+    private function get_flag( string $key ): bool {
+        $flags = get_option( self::OPTION_FLAGS, null );
+
+        if ( ! is_array( $flags ) || ! array_key_exists( $key, $flags ) ) {
+            $flags = $this->refresh_flags();
+        }
+
+        return ! empty( $flags[ $key ] );
+    }
+
+    /**
+     * Drop the cached flags so the next read recomputes them.
+     *
+     * Called whenever a job is written or removed so the cache cannot drift.
+     */
+    public function invalidate_flags(): void {
+        delete_option( self::OPTION_FLAGS );
+    }
+
+    /**
+     * Recompute and store the realtime/scheduled flags.
+     *
+     * @return array{realtime: bool, scheduled: bool}
+     */
+    public function refresh_flags(): array {
+        global $wpdb;
+
+        $table = self::table_name();
+
+        $realtime = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COUNT(*) FROM {$table} WHERE status = %s AND direction = %s AND spreadsheet_id != '' AND realtime_enabled = 1",
+                Job::STATUS_ACTIVE,
+                Job::DIR_WP_TO_SHEET
+            )
+        );
+
+        $scheduled = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COUNT(*) FROM {$table} WHERE status = %s AND schedule_interval != %s",
+                Job::STATUS_ACTIVE,
+                'none'
+            )
+        );
+
+        $flags = [
+            'realtime'  => $realtime > 0,
+            'scheduled' => $scheduled > 0,
+        ];
+
+        update_option( self::OPTION_FLAGS, $flags, true );
+
+        return $flags;
     }
 
     /**
@@ -52,6 +136,9 @@ class Job_Repository {
             clear_before_sync TINYINT(1) NOT NULL DEFAULT 0,
             realtime_enabled TINYINT(1) NOT NULL DEFAULT 0,
             realtime_triggers LONGTEXT,
+            target_id VARCHAR(100) NOT NULL DEFAULT '',
+            target_settings LONGTEXT,
+            webhook_secret VARCHAR(64) NOT NULL DEFAULT '',
             last_run_at DATETIME DEFAULT NULL,
             last_run_status VARCHAR(20) NOT NULL DEFAULT '',
             last_run_message TEXT,
@@ -61,7 +148,8 @@ class Job_Repository {
             PRIMARY KEY (id),
             KEY direction (direction),
             KEY status (status),
-            KEY provider_id (provider_id)
+            KEY provider_id (provider_id),
+            KEY target_id (target_id)
         ) {$charset};";
 
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -77,27 +165,14 @@ class Job_Repository {
     public function find( int $id ): ?Job {
         global $wpdb;
 
-        $id = absint( $id );
-
-        // Check object cache.
-        $cache_key = 'job_' . $id;
-        $cached    = wp_cache_get( $cache_key, 'pushrow_jobs' );
-        if ( false !== $cached ) {
-            return $cached ? Job::from_row( $cached ) : null;
-        }
-
-        $table = self::table_name();
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $row = $wpdb->get_row(
             $wpdb->prepare(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT * FROM `{$table}` WHERE id = %d",
+                "SELECT * FROM %i WHERE id = %d",
+                self::table_name(),
                 $id
             ),
             ARRAY_A
         );
-
-        wp_cache_set( $cache_key, $row, 'pushrow_jobs' );
 
         return $row ? Job::from_row( $row ) : null;
     }
@@ -119,89 +194,47 @@ class Job_Repository {
     public function find_all( array $args = [] ): array {
         global $wpdb;
 
-        $table = self::table_name();
+        $table   = self::table_name();
+        $where   = [];
+        $values  = [];
 
-        // Sanitize filter arguments.
-        $direction   = ! empty( $args['direction'] ) ? sanitize_text_field( $args['direction'] ) : '';
-        $status      = ! empty( $args['status'] ) ? sanitize_text_field( $args['status'] ) : '';
-        $provider_id = ! empty( $args['provider_id'] ) ? sanitize_text_field( $args['provider_id'] ) : '';
-
-        $allowed_orderby = [ 'id', 'name', 'direction', 'status', 'last_run_at', 'created_at', 'updated_at' ];
-        $orderby         = in_array( $args['orderby'] ?? '', $allowed_orderby, true )
-            ? sanitize_key( $args['orderby'] )
-            : 'created_at';
-        $order  = 'ASC' === strtoupper( $args['order'] ?? '' ) ? 'ASC' : 'DESC';
-        $limit  = max( 1, absint( $args['limit'] ?? 100 ) );
-        $offset = max( 0, absint( $args['offset'] ?? 0 ) );
-
-        // Check object cache.
-        $cache_key = 'find_all_' . md5( wp_json_encode( compact( 'direction', 'status', 'provider_id', 'orderby', 'order', 'limit', 'offset' ) ) );
-        $cached    = wp_cache_get( $cache_key, 'pushrow_jobs' );
-        if ( false !== $cached ) {
-            return $cached;
-        }
-
-        $where  = [];
-        $values = [];
-
-        if ( $direction ) {
+        if ( ! empty( $args['direction'] ) ) {
             $where[]  = 'direction = %s';
-            $values[] = $direction;
+            $values[] = $args['direction'];
         }
 
-        if ( $status ) {
+        if ( ! empty( $args['status'] ) ) {
             $where[]  = 'status = %s';
-            $values[] = $status;
+            $values[] = $args['status'];
         }
 
-        if ( $provider_id ) {
+        if ( ! empty( $args['provider_id'] ) ) {
             $where[]  = 'provider_id = %s';
-            $values[] = $provider_id;
+            $values[] = $args['provider_id'];
         }
 
         $where_sql = ! empty( $where ) ? 'WHERE ' . implode( ' AND ', $where ) : '';
-        $values[]  = $limit;
-        $values[]  = $offset;
 
-        $allowed_orderby = array( 'id', 'created_at', 'status' );
-        $orderby         = in_array( $orderby, $allowed_orderby, true ) ? $orderby : 'id';
-        $order           = ( 'DESC' === strtoupper( $order ) ) ? 'DESC' : 'ASC';
+        $allowed_orderby = [ 'id', 'name', 'direction', 'status', 'last_run_at', 'created_at', 'updated_at' ];
+        $orderby         = in_array( $args['orderby'] ?? '', $allowed_orderby, true )
+            ? $args['orderby']
+            : 'created_at';
+        $order           = 'ASC' === strtoupper( $args['order'] ?? '' ) ? 'ASC' : 'DESC';
+        $limit           = max( 1, (int) ( $args['limit'] ?? 100 ) );
+        $offset          = max( 0, (int) ( $args['offset'] ?? 0 ) );
 
-        $where_parts = array();
-        $values      = array();
+        // Build the query. We can't use %i for the WHERE since it's already built.
+        $query = "SELECT * FROM {$table} {$where_sql} ORDER BY {$orderby} {$order} LIMIT %d OFFSET %d";
+        $values[] = $limit;
+        $values[] = $offset;
 
-        if ( ! empty( $search ) ) {
-            $where_parts[] = 'name LIKE %s';
-            $values[]      = '%' . $wpdb->esc_like( $search ) . '%';
+        if ( ! empty( $values ) ) {
+            $query = $wpdb->prepare( $query, ...$values ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
         }
 
-        if ( ! empty( $status ) ) {
-            $where_parts[] = 'status = %s';
-            $values[]      = $status;
-        }
+        $rows = $wpdb->get_results( $query, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
-        $where_sql = '';
-        if ( $where_parts ) {
-            $where_sql = 'WHERE ' . implode( ' AND ', $where_parts );
-        }
-
-        $values[] = (int) $limit;
-        $values[] = (int) $offset;
-
-        // phpcs:disable WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        $sql = $wpdb->prepare(
-            "SELECT * FROM {$table} {$where_sql} ORDER BY {$orderby} {$order} LIMIT %d OFFSET %d",
-            ...$values
-        );
-        // phpcs:enable WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQL.NotPrepared
-        $rows = $wpdb->get_results( $sql, ARRAY_A );
-
-        $result = array_map( [ Job::class, 'from_row' ], $rows ?: [] );
-        wp_cache_set( $cache_key, $result, 'pushrow_jobs' );
-
-        return $result;
+        return array_map( [ Job::class, 'from_row' ], $rows ?: [] );
     }
 
     /**
@@ -232,33 +265,33 @@ class Job_Repository {
             'clear_before_sync'  => $job->get_clear_before_sync() ? 1 : 0,
             'realtime_enabled'   => $job->get_realtime_enabled() ? 1 : 0,
             'realtime_triggers'  => wp_json_encode( $job->get_realtime_triggers() ),
+            'target_id'          => $job->get_target_id(),
+            'target_settings'    => wp_json_encode( $job->get_target_settings() ),
+            'webhook_secret'     => $job->get_webhook_secret(),
             'updated_at'         => $now,
         ];
 
-        $format = [ '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%d', '%d', '%s', '%s' ];
+        $format = [ '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s' ];
 
         if ( $job->get_id() > 0 ) {
             // Update.
-            $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $wpdb->update(
                 self::table_name(),
                 $data,
                 [ 'id' => $job->get_id() ],
                 $format,
                 [ '%d' ]
             );
-            wp_cache_delete( 'job_' . $job->get_id(), 'pushrow_jobs' );
         } else {
             // Insert.
             $data['created_at'] = $now;
             $format[]           = '%s';
 
-            $wpdb->insert( self::table_name(), $data, $format ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+            $wpdb->insert( self::table_name(), $data, $format );
             $job->set_id( (int) $wpdb->insert_id );
         }
 
-        // Invalidate list caches.
-        wp_cache_delete( 'find_scheduled', 'pushrow_jobs' );
-        wp_cache_delete( 'find_realtime_active', 'pushrow_jobs' );
+        $this->invalidate_flags();
 
         return $job;
     }
@@ -272,17 +305,13 @@ class Job_Repository {
     public function delete( int $id ): bool {
         global $wpdb;
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $deleted = $wpdb->delete(
             self::table_name(),
             [ 'id' => $id ],
             [ '%d' ]
         );
 
-        // Invalidate caches.
-        wp_cache_delete( 'job_' . $id, 'pushrow_jobs' );
-        wp_cache_delete( 'find_scheduled', 'pushrow_jobs' );
-        wp_cache_delete( 'find_realtime_active', 'pushrow_jobs' );
+        $this->invalidate_flags();
 
         return false !== $deleted;
     }
@@ -316,62 +345,34 @@ class Job_Repository {
     public function count( array $args = [] ): int {
         global $wpdb;
 
-        $table = self::table_name();
-
-        // Sanitize filter arguments.
-        $direction   = ! empty( $args['direction'] ) ? sanitize_text_field( $args['direction'] ) : '';
-        $status      = ! empty( $args['status'] ) ? sanitize_text_field( $args['status'] ) : '';
-        $provider_id = ! empty( $args['provider_id'] ) ? sanitize_text_field( $args['provider_id'] ) : '';
-
-        // Check object cache.
-        $cache_key = 'count_' . md5( wp_json_encode( compact( 'direction', 'status', 'provider_id' ) ) );
-        $cached    = wp_cache_get( $cache_key, 'pushrow_jobs' );
-        if ( false !== $cached ) {
-            return (int) $cached;
-        }
-
+        $table  = self::table_name();
         $where  = [];
         $values = [];
 
-        if ( $direction ) {
+        if ( ! empty( $args['direction'] ) ) {
             $where[]  = 'direction = %s';
-            $values[] = $direction;
+            $values[] = $args['direction'];
         }
 
-        if ( $status ) {
+        if ( ! empty( $args['status'] ) ) {
             $where[]  = 'status = %s';
-            $values[] = $status;
+            $values[] = $args['status'];
         }
 
-        if ( $provider_id ) {
+        if ( ! empty( $args['provider_id'] ) ) {
             $where[]  = 'provider_id = %s';
-            $values[] = $provider_id;
+            $values[] = $args['provider_id'];
         }
 
         $where_sql = ! empty( $where ) ? 'WHERE ' . implode( ' AND ', $where ) : '';
 
-        // Table name is safe: built from $wpdb->prefix + hardcoded string.
-        // Placeholder count varies at runtime because $where_sql contains conditional %s placeholders.
+        $query = "SELECT COUNT(*) FROM {$table} {$where_sql}";
+
         if ( ! empty( $values ) ) {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $result = (int) $wpdb->get_var(
-                $wpdb->prepare(
-                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
-                    "SELECT COUNT(*) FROM `{$table}` {$where_sql}",
-                    ...$values
-                )
-            );
-        } else {
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
-            $result = (int) $wpdb->get_var(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT COUNT(*) FROM `{$table}`"
-            );
+            $query = $wpdb->prepare( $query, ...$values ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
         }
 
-        wp_cache_set( $cache_key, $result, 'pushrow_jobs' );
-
-        return $result;
+        return (int) $wpdb->get_var( $query ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
     }
 
     /**
@@ -386,7 +387,6 @@ class Job_Repository {
     public function update_last_run( int $id, string $status, string $message = '', int $rows = 0 ): bool {
         global $wpdb;
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $updated = $wpdb->update(
             self::table_name(),
             [
@@ -401,9 +401,6 @@ class Job_Repository {
             [ '%d' ]
         );
 
-        // Invalidate caches.
-        wp_cache_delete( 'job_' . $id, 'pushrow_jobs' );
-
         return false !== $updated;
     }
 
@@ -415,29 +412,17 @@ class Job_Repository {
     public function find_scheduled(): array {
         global $wpdb;
 
-        // Check object cache.
-        $cache_key = 'find_scheduled';
-        $cached    = wp_cache_get( $cache_key, 'pushrow_jobs' );
-        if ( false !== $cached ) {
-            return $cached;
-        }
-
         $table = self::table_name();
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $rows  = $wpdb->get_results(
             $wpdb->prepare(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT * FROM `{$table}` WHERE schedule_interval != %s AND status = %s ORDER BY name ASC",
+                "SELECT * FROM {$table} WHERE schedule_interval != %s AND status = %s ORDER BY name ASC",
                 'none',
                 Job::STATUS_ACTIVE
             ),
             ARRAY_A
         );
 
-        $result = array_map( [ Job::class, 'from_row' ], $rows ?: [] );
-        wp_cache_set( $cache_key, $result, 'pushrow_jobs' );
-
-        return $result;
+        return array_map( [ Job::class, 'from_row' ], $rows ?: [] );
     }
 
     /**
@@ -448,29 +433,56 @@ class Job_Repository {
     public function find_realtime_active(): array {
         global $wpdb;
 
-        // Check object cache.
-        $cache_key = 'find_realtime_active';
-        $cached    = wp_cache_get( $cache_key, 'pushrow_jobs' );
-        if ( false !== $cached ) {
-            return $cached;
-        }
-
         $table = self::table_name();
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
         $rows  = $wpdb->get_results(
             $wpdb->prepare(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT * FROM `{$table}` WHERE status = %s AND direction = %s AND spreadsheet_id != '' AND realtime_enabled = 1",
+                "SELECT * FROM {$table} WHERE status = %s AND direction = %s AND spreadsheet_id != '' AND realtime_enabled = 1",
                 Job::STATUS_ACTIVE,
                 Job::DIR_WP_TO_SHEET
             ),
             ARRAY_A
         );
 
-        $result = array_map( [ Job::class, 'from_row' ], $rows ?: [] );
-        wp_cache_set( $cache_key, $result, 'pushrow_jobs' );
+        return array_map( [ Job::class, 'from_row' ], $rows ?: [] );
+    }
 
-        return $result;
+    /**
+     * Find an active import job by its webhook secret.
+     *
+     * The job is looked up by ID only; the secret is compared in PHP with
+     * hash_equals() so the check runs in constant time. Comparing the secret
+     * inside the SQL WHERE clause leaks match progress through query timing.
+     *
+     * @param int    $job_id
+     * @param string $secret
+     * @return Job|null
+     */
+    public function find_by_webhook( int $job_id, string $secret ): ?Job {
+        global $wpdb;
+
+        $table = self::table_name();
+        $row   = $wpdb->get_row(
+            $wpdb->prepare(
+                "SELECT * FROM {$table} WHERE id = %d AND status = %s AND direction = %s LIMIT 1",
+                $job_id,
+                Job::STATUS_ACTIVE,
+                Job::DIR_SHEET_TO_WP
+            ),
+            ARRAY_A
+        );
+
+        if ( ! $row ) {
+            return null;
+        }
+
+        $stored = (string) ( $row['webhook_secret'] ?? '' );
+
+        // A job with no secret configured must never accept pushes.
+        if ( '' === $stored || ! hash_equals( $stored, $secret ) ) {
+            return null;
+        }
+
+        return Job::from_row( $row );
     }
 
     /**
@@ -479,7 +491,6 @@ class Job_Repository {
     public static function drop_table(): void {
         global $wpdb;
         $table = self::table_name();
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
-        $wpdb->query( "DROP TABLE IF EXISTS `{$table}`" );
+        $wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
     }
 }

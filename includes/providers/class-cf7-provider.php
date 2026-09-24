@@ -5,10 +5,10 @@
  * Captures CF7 form submissions and syncs them to Google Sheets.
  * Also supports reading back submission data.
  *
- * @package Pushrow\Providers
+ * @package PushRowPro\Providers
  */
 
-namespace Pushrow\Providers;
+namespace PushRowPro\Providers;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -55,7 +55,7 @@ class CF7_Provider implements Data_Provider {
         $form_fields = $this->detect_form_fields();
         $fields      = array_merge( $fields, $form_fields );
 
-        return apply_filters( 'pushrow_cf7_fields', $fields );
+        return apply_filters( 'pushrow_pro_cf7_fields', $fields );
     }
 
     /**
@@ -256,42 +256,17 @@ class CF7_Provider implements Data_Provider {
     private function get_stored_submissions( array $args ): array {
         global $wpdb;
 
-        $table    = $wpdb->prefix . 'pushrow_cf7_submissions';
-        $per_page = max( 1, absint( $args['per_page'] ) );
-        $page     = max( 1, absint( $args['page'] ) );
-        $offset   = ( $page - 1 ) * $per_page;
+        $table  = $wpdb->prefix . 'pushrow_pro_cf7_submissions';
+        $offset = ( $args['page'] - 1 ) * $args['per_page'];
 
         // Check if table exists.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table}'" ) !== $table ) {
             return [ 'headers' => [], 'rows' => [], 'total' => 0 ];
         }
 
-        // Check object cache.
-        $cache_key = 'cf7_submissions_' . md5( wp_json_encode( compact( 'per_page', 'page' ) ) );
-        $cached    = wp_cache_get( $cache_key, 'pushrow_cf7' );
-        if ( false !== $cached ) {
-            $rows_raw = $cached['rows_raw'];
-            $total    = $cached['total'];
-        } else {
-            // Table name is safe: built from $wpdb->prefix + constant.
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $rows_raw = $wpdb->get_results(
-                $wpdb->prepare(
-                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                    "SELECT * FROM `{$table}` ORDER BY submitted_at DESC LIMIT %d OFFSET %d",
-                    $per_page,
-                    $offset
-                ),
-                ARRAY_A
-            );
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $total = (int) $wpdb->get_var(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT COUNT(*) FROM `{$table}`"
-            );
-            wp_cache_set( $cache_key, compact( 'rows_raw', 'total' ), 'pushrow_cf7' );
-        }
+        $sql   = "SELECT * FROM {$table} ORDER BY submitted_at DESC LIMIT %d OFFSET %d";
+        $rows_raw = $wpdb->get_results( $wpdb->prepare( $sql, $args['per_page'], $offset ), ARRAY_A );
+        $total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
 
         if ( empty( $args['fields'] ) ) {
             $args['fields'] = array_column(
@@ -391,7 +366,7 @@ class CF7_Provider implements Data_Provider {
 
         global $wpdb;
 
-        $table = $wpdb->prefix . 'pushrow_cf7_submissions';
+        $table = $wpdb->prefix . 'pushrow_pro_cf7_submissions';
 
         // Ensure table exists.
         $this->maybe_create_table();
@@ -408,7 +383,7 @@ class CF7_Provider implements Data_Provider {
             $posted_data['_wpcf7_posted_data_hash']
         );
 
-        $wpdb->insert( $table, [ // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+        $wpdb->insert( $table, [
             'form_id'      => $form->id(),
             'form_title'   => $form->title(),
             'form_data'    => wp_json_encode( $posted_data ),
@@ -425,11 +400,10 @@ class CF7_Provider implements Data_Provider {
     private function maybe_create_table(): void {
         global $wpdb;
 
-        $table   = $wpdb->prefix . 'pushrow_cf7_submissions';
+        $table   = $wpdb->prefix . 'pushrow_pro_cf7_submissions';
         $charset = $wpdb->get_charset_collate();
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) === $table ) {
+        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table}'" ) === $table ) {
             return;
         }
 
@@ -471,32 +445,19 @@ class CF7_Provider implements Data_Provider {
     public function get_item_data( int $item_id, array $fields = [] ): array {
         // For CF7, item_id is the form ID — get the latest submission.
         global $wpdb;
-        $table   = $wpdb->prefix . 'pushrow_cf7_submissions';
-        $item_id = absint( $item_id );
+        $table = $wpdb->prefix . 'pushrow_pro_cf7_submissions';
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+        if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table}'" ) !== $table ) {
             return [];
         }
 
-        // Check object cache.
-        $cache_key = 'cf7_item_' . $item_id;
-        $cached    = wp_cache_get( $cache_key, 'pushrow_cf7' );
-        if ( false !== $cached ) {
-            $submission = $cached;
-        } else {
-            // Table name is safe: built from $wpdb->prefix + constant.
-            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter
-            $submission = $wpdb->get_row(
-                $wpdb->prepare(
-                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                    "SELECT * FROM `{$table}` WHERE form_id = %d ORDER BY submitted_at DESC LIMIT 1",
-                    $item_id
-                ),
-                ARRAY_A
-            );
-            wp_cache_set( $cache_key, $submission, 'pushrow_cf7' );
-        }
+        $submission = $wpdb->get_row(
+            $wpdb->prepare(
+                "SELECT * FROM {$table} WHERE form_id = %d ORDER BY submitted_at DESC LIMIT 1",
+                $item_id
+            ),
+            ARRAY_A
+        );
 
         if ( ! $submission ) {
             return [];

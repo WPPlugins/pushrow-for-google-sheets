@@ -1,130 +1,120 @@
-=== Pushrow — WordPress to Google Sheets Sync (WooCommerce, CF7, Forms & More) ===
-Contributors: ankitmaru
-Tags: google sheets, sync, export, contact form 7, spreadsheet
-Requires at least: 5.0
-Tested up to: 7.0
+=== PushRow for Google Sheets ===
+Contributors: ankitmaru, siapanchal
+Tags: google sheets, spreadsheet, export, contact form 7, sync
+Requires at least: 6.0
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.0.2
+Stable tag: 0.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Push WordPress data to Google Sheets in real time. Sync posts, pages, users & Contact Form 7 entries — no coding required.
+Send WordPress posts, pages, users and Contact Form 7 entries to Google Sheets through your own Google API credentials.
 
 == Description ==
 
-**Pushrow for Google Sheets — The Easiest Way to Sync WordPress Data to Google Sheets**
+PushRow connects your WordPress site to Google Sheets. Choose what to send, pick a spreadsheet and the columns you want, and PushRow writes the rows. Your data goes straight from your site to Google's APIs through your own Google Cloud credentials; it never passes through a third-party server.
 
-Stop copying and pasting. Pushrow connects your WordPress site directly to Google Sheets so your data flows automatically. Sync posts, pages, users, and Contact Form 7 submissions to any Google Spreadsheet with a single click — no coding, no Zapier, no middleman.
+= What the free plugin does =
 
-= Free Features =
+* **Posts and pages:** send them to a sheet with the fields you choose.
+* **Users:** send your user list to a sheet.
+* **Contact Form 7:** add each new submission to your sheet as it arrives. Set it up in the Google Sheets tab of the form editor, with field mapping.
+* **A five-step job wizard:** name and direction, data, sheet, columns, then review.
+* **Column choice:** tick the fields that become columns, in the order you want.
+* **Run now and test runs:** run a job when you need it, or try it on 10 rows first. Pause, resume and duplicate jobs.
+* **An activity log** of every run, with rows, errors and duration.
 
-* **Posts & Pages** — Export all your WordPress posts and pages to Google Sheets
-* **Users** — Export your WordPress user list to Google Sheets
-* **Contact Form 7** — Sync CF7 form submissions to Google Sheets (per-form configuration with field mapping)
-* **Manual Sync** — Click a button to trigger sync when you need it
-* **Field Mapping** — Auto-detect and map WordPress fields to sheet columns
-* **Sync Logs** — Track every sync operation with detailed logs
-* **Google OAuth** — Secure connection using your own Google Cloud credentials
+= PushRow Pro =
 
-= Pro Features =
+[PushRow Pro](https://getpushrow.com/pricing/) includes everything in the free plugin, plus:
 
-Unlock the full power of Pushrow with [Pushrow Pro](https://pluginstack.dev/plugins/pushrow-for-google-sheets/):
+* **Imports from Google Sheets** into posts, pages, custom post types, users, WooCommerce products, coupons, reviews, and product categories and tags. Imports also update WooCommerce order statuses, notes and tracking details, and write rows into custom database tables.
+* **Schedules:** every 5, 15 or 30 minutes, hourly, every 6 or 12 hours, daily or weekly.
+* **Real-time sync** when a record is created, updated, deleted or changes status.
+* **More data types:** WooCommerce orders, products, customers, coupons, refunds, reviews, and product categories and tags; Gravity Forms, WPForms, Ninja Forms, Fluent Forms and Formidable Forms; Easy Digital Downloads orders, customers and licenses; LearnDash enrollments and quiz results; Amelia bookings; custom post types with Advanced Custom Fields; and custom database tables.
+* **Priority support.**
 
-* **WooCommerce Integration** — Sync Orders, Products, and Customers to Google Sheets in real time
-* **Two-Way Sync** — Edit data in Google Sheets and sync changes back to WordPress & WooCommerce
-* **Gravity Forms** — Auto-sync Gravity Forms entries to Google Sheets
-* **WPForms** — Push WPForms submissions directly to your spreadsheets
-* **Ninja Forms** — Sync Ninja Forms entries the moment they arrive
-* **Fluent Forms** — Seamlessly push Fluent Forms data to Google Sheets
-* **Formidable Forms** — Sync advanced form data to Sheets automatically
-* **Amelia Bookings** — Sync appointment bookings as they happen
-* **LearnDash** — Track enrollments and quiz results in Google Sheets
-* **Easy Digital Downloads** — Sync EDD orders and customers in real time
-* **Real-Time Auto Sync** — Data is pushed the moment an event happens, no manual trigger needed
-* **Priority Support** — Fast, dedicated support from the developer
+PushRow Pro is sold as a yearly license for 1, 5 or unlimited sites, with a 14-day money-back guarantee.
 
-[Get Pushrow Pro](https://pluginstack.dev/plugins/pushrow-for-google-sheets/)
 
-= How It Works =
+= Documentation and support =
 
-1. Create a Google Cloud project and enable the Sheets & Drive APIs
-2. Add your OAuth credentials in Pushrow settings
-3. Connect your Google account
-4. Create a sync job — pick a data type, select a spreadsheet, map fields
-5. Click "Run" to sync your data
+* [Documentation](https://getpushrow.com/docs/)
+* [Contact support](https://getpushrow.com/contact/)
+
+PushRow is built by [WPAnkit](https://wpankit.com/).
 
 == Installation ==
 
-1. Upload the `pushrow-for-google-sheets` folder to `/wp-content/plugins/`
-2. Activate the plugin through the **Plugins** menu in WordPress
-3. Go to **Pushrow > Settings** and follow the setup wizard
+1. In WordPress, go to **Plugins → Add New Plugin** and search for **PushRow for Google Sheets**.
+2. Click **Install Now**, then **Activate**.
+3. Go to **PushRow** in the admin menu and follow the setup to connect your Google account.
 
-= Google API Setup =
 
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project
-2. Enable the **Google Sheets API** and **Google Drive API**
-3. Configure the OAuth consent screen
-4. Create an OAuth 2.0 Client ID (Web application)
-5. Add the redirect URI shown in Pushrow settings
-6. Copy the Client ID and Client Secret into Pushrow settings
-7. Click **Connect Google Account**
+= Google API setup =
 
-== Third-Party Services ==
-
-This plugin connects to the **Google Sheets API** and **Google Drive API** to sync WordPress data to Google Sheets.
-
-**What the service does:**
-Reads and writes spreadsheet data in your Google account via Google's APIs.
-
-**When data is sent:**
-- When you manually trigger a sync job from the plugin dashboard
-- When a Contact Form 7 submission occurs (if a CF7 sync job is configured)
-
-**What data is sent:**
-The WordPress data you select for syncing (e.g., post titles, user data, form submissions) is sent directly to Google Sheets. OAuth tokens are used for authentication.
-
-**No data passes through our servers.** All communication is directly between your WordPress site and Google's APIs using your own Google Cloud credentials.
-
-* Google API Terms of Service: https://developers.google.com/terms
-* Google Privacy Policy: https://policies.google.com/privacy
+1. Open the [Google Cloud Console](https://console.cloud.google.com/) and create or select a project.
+2. Under **APIs & Services → Library**, enable the **Google Sheets API** and the **Google Drive API**.
+3. Under **OAuth consent screen**, choose **External** (or **Internal** for Google Workspace) and add the app name and contact email.
+4. Under **Credentials**, create an **OAuth client ID** of type **Web application**.
+5. Add the redirect URI shown on the plugin's **Settings** screen under **Authorized redirect URIs**. It looks like `https://your-site.com/wp-json/pushrow/v1/auth/callback`.
+6. Paste the Client ID and Client Secret into PushRow, save them, and click **Authorize with Google**.
 
 == Frequently Asked Questions ==
 
 = Do I need a Google Cloud account? =
 
-Yes. You need to create a free Google Cloud project and enable the Sheets and Drive APIs. No billing is required for normal usage — Google Sheets API has generous free quotas.
+Yes. You create a free Google Cloud project, turn on the Google Sheets and Google Drive APIs and add an OAuth client. Google does not require billing for normal use of these APIs.
 
-= Is my data sent to any third-party server? =
+= Does my data pass through your servers? =
 
-No. Your data is sent directly from your WordPress site to Google Sheets using your own Google API credentials. No data passes through our servers.
+No. PushRow sends your data from your site straight to Google's APIs, using the credentials you created. The Google access token is stored encrypted in your WordPress database.
 
-= Can I sync Contact Form 7 submissions automatically? =
+= Which permissions does PushRow ask Google for? =
 
-Yes! With the CF7 integration, each new form submission is automatically sent to your configured Google Sheet. You can map form fields to sheet columns directly from the CF7 form editor.
+Two scopes: read and write access to spreadsheets, and read-only access to Drive file details so it can list your spreadsheets.
 
-= How many sync jobs can I create? =
+= What does PushRow Pro add? =
 
-You can create multiple sync jobs — there is no limit.
+Imports from Google Sheets into WordPress, schedules, real-time sync, and more data types: WooCommerce, more form plugins, Easy Digital Downloads, LearnDash, Amelia, custom post types and database tables. See [PushRow Pro](https://getpushrow.com/pricing/).
 
-= Does this plugin work with WooCommerce? =
+= Do my jobs and settings carry over to Pro? =
 
-WooCommerce integration (Orders, Products, Customers) along with two-way sync is available in [Pushrow Pro](https://pluginstack.dev/plugins/pushrow-for-google-sheets/).
+Yes. PushRow Pro uses the same Google connection, jobs and settings, and switches the free plugin off when you activate it.
+
+
+= Which versions of WordPress and PHP are supported? =
+
+WordPress 6.0 or later and PHP 7.4 or later.
+
+== External services ==
+
+PushRow connects to these services:
+
+* **Google Sheets API and Google Drive API** (googleapis.com), to read and write the spreadsheets you sync and to list your spreadsheets. Data is sent when a sync job runs, and when a Contact Form 7 form set up for Google Sheets is submitted. Only the fields you map are sent. [Google APIs Terms of Service](https://developers.google.com/terms), [Google Privacy Policy](https://policies.google.com/privacy).
+* **Google OAuth** (accounts.google.com and oauth2.googleapis.com), to authorize access with your own OAuth client, refresh the access token, and revoke it when you disconnect.
+* **Freemius** (freemius.com). When you activate PushRow, it asks whether you want to opt in to security and feature update notices. If you opt in, the Freemius SDK sends your name and email address, your site's address, title and language, your WordPress and PHP versions, and the plugin's version and status to Freemius. You can also choose to share the list of your plugins and themes. Nothing is sent if you skip. PushRow Pro licenses and updates also go through Freemius. [Freemius Terms](https://freemius.com/terms/), [Freemius Privacy Policy](https://freemius.com/privacy/).
 
 == Changelog ==
 
-= 0.0.2 = 01-04-2026
-Minor Improvemnts and other fixes.
+= 0.0.3 = 24-09-2026
+* New: The free plugin and PushRow Pro are now built from one codebase. The free plugin covers posts, pages, users and Contact Form 7; Pro adds imports, schedules, real-time sync and more data types.
+* New: Redesigned admin screens in the PushRow brand: a top bar and tabs, an overview, a job wizard that shows your choices at each step, and layouts that work on phones.
+* New: Copy button for the OAuth redirect URI.
+* New: Updating from 0.0.2 carries over your Google connection, jobs and Contact Form 7 form settings.
+* New: PushRow now includes the Freemius SDK. On activation it asks whether you want to opt in to update notices; nothing is shared if you skip.
+* Improved: Authorization errors are shown next to the Authorize button, not only in the browser console.
+* Improved: The admin menu icon follows your admin colour scheme.
+* Improved: Accessibility of the admin screens: labelled fields, keyboard-friendly cards and properly disabled controls.
+* Changed: PushRow is now published by WPAnkit, with links to getpushrow.com.
 
-= 0.0.1 = 01-04-2026
-* Initial release
-* Posts & Pages sync to Google Sheets
-* Users sync to Google Sheets
-* Contact Form 7 submissions sync
-* Manual sync with one-click trigger
-* Auto-detect field mapping
-* Sync operation logs
+= 0.0.2 = 01-04-2026
+* Minor improvements and fixes.
+
+= 0.0.1 =
+* Initial release.
 
 == Upgrade Notice ==
 
-= 0.0.1 =
-Initial release of Pushrow for Google Sheets.
+= 0.0.3 =
+A redesigned admin interface. Your Google connection, jobs and Contact Form 7 form settings carry over.

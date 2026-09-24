@@ -6,12 +6,12 @@
  * to a Google Sheet — used by all form integrations (GF, WPForms,
  * CF7, Elementor).
  *
- * @package Pushrow\Integrations
+ * @package PushRowPro\Integrations
  */
 
-namespace Pushrow\Integrations;
+namespace PushRowPro\Integrations;
 
-use Pushrow\Google_Sheets_Client;
+use PushRowPro\Google_Sheets_Client;
 
 defined( 'ABSPATH' ) || exit;
 

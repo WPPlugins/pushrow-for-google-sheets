@@ -2,13 +2,15 @@
 /**
  * Sync Engine.
  *
- * Orchestrates all sync operations: manual export, import from sheets,
- * and manages sync profiles.
+ * Holds the registered data providers, exports WordPress data to Google
+ * Sheets and runs sync jobs. Directions other than WordPress → Sheet are run
+ * by runners that PushRow Pro registers (see register_runner()), so this file
+ * has no import code of its own.
  *
- * @package Pushrow
+ * @package PushRowPro
  */
 
-namespace Pushrow;
+namespace PushRowPro;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -20,12 +22,51 @@ class Sync_Engine {
     /** @var Providers\Data_Provider[] Registered providers keyed by ID. */
     private $providers = [];
 
+    /** @var callable[] Job runners keyed by direction, for every direction except export. */
+    private $runners = [];
+
     /** @var Sync_Logger */
     private $logger;
+
+    /** @var callable|null Deferred callback that registers providers. */
+    private $registrar = null;
+
+    /** @var bool Whether the deferred registrar has run. */
+    private $registered = false;
 
     public function __construct( Google_Sheets_Client $client ) {
         $this->client = $client;
         $this->logger = new Sync_Logger();
+    }
+
+    /**
+     * Defer provider registration until something actually asks for one.
+     *
+     * Building every provider eagerly meant dozens of objects — several of
+     * which probe the database in is_available() — were constructed on every
+     * single page load, including front-end requests that never sync anything.
+     *
+     * @param callable $registrar Receives this engine and registers into it.
+     */
+    public function set_registrar( callable $registrar ): void {
+        $this->registrar = $registrar;
+    }
+
+    /**
+     * Run the deferred registrar exactly once.
+     */
+    private function ensure_registered(): void {
+        if ( $this->registered ) {
+            return;
+        }
+
+        // Set before invoking so a provider that reaches back into the engine
+        // during registration cannot recurse.
+        $this->registered = true;
+
+        if ( is_callable( $this->registrar ) ) {
+            call_user_func( $this->registrar, $this );
+        }
     }
 
     // ─── Provider Management ─────────────────────────────────────────
@@ -45,6 +86,8 @@ class Sync_Engine {
      * @return Providers\Data_Provider[]
      */
     public function get_providers(): array {
+        $this->ensure_registered();
+
         return $this->providers;
     }
 
@@ -55,7 +98,32 @@ class Sync_Engine {
      * @return Providers\Data_Provider|null
      */
     public function get_provider( string $id ): ?Providers\Data_Provider {
+        $this->ensure_registered();
+
         return $this->providers[ $id ] ?? null;
+    }
+
+    // ─── Runners ─────────────────────────────────────────────────────
+
+    /**
+     * Register the runner for a job direction other than export.
+     *
+     * PushRow Pro registers its Sheet → WordPress import here. A runner gets
+     * the job, its sync profile, the row limit (0 for a full run) and whether
+     * cron started the run, and returns the same result array as export().
+     *
+     * @param string   $direction A Job::DIR_* constant.
+     * @param callable $runner    function( Job $job, array $profile, int $row_limit, bool $is_cron ): array
+     */
+    public function register_runner( string $direction, callable $runner ): void {
+        $this->runners[ $direction ] = $runner;
+    }
+
+    /**
+     * Whether jobs in this direction can run on this site.
+     */
+    public function supports_direction( string $direction ): bool {
+        return Job::DIR_WP_TO_SHEET === $direction || isset( $this->runners[ $direction ] );
     }
 
     // ─── Export ──────────────────────────────────────────────────────
@@ -98,7 +166,7 @@ class Sync_Engine {
             // Create new spreadsheet if none specified.
             if ( empty( $spreadsheet_id ) ) {
                 $spreadsheet_id = $this->client->create_spreadsheet(
-                    sprintf( 'Pushrow - %s - %s', $provider->get_label(), wp_date( 'Y-m-d' ) )
+                    sprintf( 'PushRow - %s - %s', $provider->get_label(), wp_date( 'Y-m-d' ) )
                 );
             }
 
@@ -215,129 +283,18 @@ class Sync_Engine {
         }
     }
 
-    // ─── Import ──────────────────────────────────────────────────────
-
-    /**
-     * Import data from a Google Sheet.
-     *
-     * @param array $profile Sync profile configuration.
-     * @return array
-     */
-    public function import( array $profile ): array {
-        $start_time = microtime( true );
-
-        try {
-            $provider = $this->get_provider( $profile['provider_id'] );
-            if ( ! $provider ) {
-                throw new \Exception( sprintf( 'Provider "%s" not found.', $profile['provider_id'] ) );
-            }
-
-            if ( ! $this->client->is_connected() ) {
-                throw new \Exception( 'Google Sheets is not connected.' );
-            }
-
-            $spreadsheet_id = $profile['spreadsheet_id'];
-            $sheet_title    = $profile['sheet_title'] ?? 'Sheet1';
-
-            // Read all data from sheet.
-            $values = $this->client->get_all_values( $spreadsheet_id, $sheet_title );
-
-            if ( empty( $values ) || count( $values ) < 2 ) {
-                throw new \Exception( 'Sheet is empty or has no data rows.' );
-            }
-
-            // First row = headers.
-            $headers   = array_shift( $values );
-            $field_map = $profile['field_map'] ?? $this->auto_map_fields( $headers, $provider );
-
-            $imported = 0;
-            $errors   = 0;
-
-            foreach ( $values as $row ) {
-                // Build associative array from row.
-                $row_data = [];
-                foreach ( $field_map as $col_index => $field_key ) {
-                    if ( ! empty( $field_key ) && isset( $row[ $col_index ] ) ) {
-                        $row_data[ $field_key ] = $row[ $col_index ];
-                    }
-                }
-
-                if ( empty( $row_data ) ) {
-                    continue;
-                }
-
-                $result = $provider->import_item( $row_data, $field_map );
-                if ( $result ) {
-                    $imported++;
-                } else {
-                    $errors++;
-                }
-            }
-
-            $elapsed = round( microtime( true ) - $start_time, 2 );
-
-            $this->logger->log( [
-                'type'           => 'import',
-                'job_id'         => $profile['job_id'] ?? 0,
-                'provider_id'    => $profile['provider_id'],
-                'spreadsheet_id' => $spreadsheet_id,
-                'rows'           => $imported,
-                'errors'         => $errors,
-                'status'         => 'success',
-                'duration'       => $elapsed,
-                'message'        => sprintf(
-                    'Import completed: %d items imported (%d errors) from sheet "%s" into "%s" in %ss.',
-                    $imported,
-                    $errors,
-                    $sheet_title,
-                    $provider->get_label(),
-                    $elapsed
-                ),
-            ] );
-
-            return [
-                'success'       => true,
-                'message'       => sprintf( 'Imported %d items (%d errors) in %ss.', $imported, $errors, $elapsed ),
-                'rows_imported' => $imported,
-                'errors'        => $errors,
-            ];
-
-        } catch ( \Exception $e ) {
-            $error_context = sprintf(
-                'Import failed for provider "%s" (job #%d). Spreadsheet: %s, Sheet: "%s". Error: %s',
-                $profile['provider_id'] ?? 'unknown',
-                $profile['job_id'] ?? 0,
-                $profile['spreadsheet_id'] ?? 'none',
-                $profile['sheet_title'] ?? 'N/A',
-                $e->getMessage()
-            );
-
-            $this->logger->log( [
-                'type'           => 'import',
-                'job_id'         => $profile['job_id'] ?? 0,
-                'provider_id'    => $profile['provider_id'] ?? 'unknown',
-                'spreadsheet_id' => $profile['spreadsheet_id'] ?? '',
-                'status'         => 'error',
-                'message'        => $error_context,
-            ] );
-
-            return [
-                'success' => false,
-                'message' => $e->getMessage(),
-            ];
-        }
-    }
-
     // ─── Job-based Sync ────────────────────────────────────────────
 
     /**
-     * Run a sync job. Routes to export() or import() based on direction.
+     * Run a sync job: export() for WordPress → Sheet, the registered runner
+     * for any other direction.
      *
      * @param Job  $job
-     * @param int  $row_limit  0 = no limit (full sync), >0 = test run with N rows.
+     * @param int  $row_limit 0 = no limit (full sync), >0 = test run with N rows.
+     * @param bool $is_cron   Whether a scheduled event started the run.
      * @return array
      */
-    public function run_job( Job $job, int $row_limit = 0 ): array {
+    public function run_job( Job $job, int $row_limit = 0, bool $is_cron = false ): array {
         $profile = $job->to_sync_profile();
 
         if ( $row_limit > 0 ) {
@@ -347,8 +304,13 @@ class Sync_Engine {
 
         if ( $job->is_export() ) {
             $result = $this->export( $profile );
+        } elseif ( isset( $this->runners[ $job->get_direction() ] ) ) {
+            $result = call_user_func( $this->runners[ $job->get_direction() ], $job, $profile, $row_limit, $is_cron );
         } else {
-            $result = $this->import( $profile );
+            $result = [
+                'success' => false,
+                'message' => __( 'This job imports from Google Sheets into WordPress, which needs PushRow Pro.', 'pushrow-for-google-sheets' ),
+            ];
         }
 
         // Update job's last run info.
@@ -365,36 +327,11 @@ class Sync_Engine {
         return $result;
     }
 
-    // ─── Utility ─────────────────────────────────────────────────────
-
     /**
-     * Auto-map sheet column headers to provider field keys.
+     * Get the Google Sheets client.
      */
-    private function auto_map_fields( array $headers, Providers\Data_Provider $provider ): array {
-        $provider_fields = $provider->get_fields();
-        $map             = [];
-
-        foreach ( $headers as $index => $header ) {
-            $header_lower = strtolower( trim( $header ) );
-            $matched      = false;
-
-            foreach ( $provider_fields as $field ) {
-                if (
-                    strtolower( $field['label'] ) === $header_lower ||
-                    strtolower( $field['key'] ) === $header_lower
-                ) {
-                    $map[ $index ] = $field['key'];
-                    $matched       = true;
-                    break;
-                }
-            }
-
-            if ( ! $matched ) {
-                $map[ $index ] = '';
-            }
-        }
-
-        return $map;
+    public function client(): Google_Sheets_Client {
+        return $this->client;
     }
 
     /**

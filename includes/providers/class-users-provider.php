@@ -4,10 +4,10 @@
  *
  * Exports WordPress users and their profile data to Google Sheets.
  *
- * @package Pushrow\Providers
+ * @package PushRowPro\Providers
  */
 
-namespace Pushrow\Providers;
+namespace PushRowPro\Providers;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -57,7 +57,7 @@ class Users_Provider implements Data_Provider {
 		 *
 		 * @param array $fields
 		 */
-		return apply_filters( 'pushrow_users_provider_fields', $fields );
+		return apply_filters( 'pushrow_pro_users_provider_fields', $fields );
 	}
 
 	/**

@@ -6,18 +6,18 @@
  * creating spreadsheets, and creating tabs — shared across GF, WPForms,
  * CF7, and Elementor integrations.
  *
- * @package Pushrow\Integrations
+ * @package PushRowPro\Integrations
  */
 
-namespace Pushrow\Integrations;
+namespace PushRowPro\Integrations;
 
-use Pushrow\Google_Sheets_Client;
+use PushRowPro\Google_Sheets_Client;
 
 defined( 'ABSPATH' ) || exit;
 
 class Form_Integration_Ajax {
 
-	const NONCE_ACTION = 'pushrow_form_ajax';
+	const NONCE_ACTION = 'pushrow_pro_form_ajax';
 
 	/** @var bool */
 	private static $registered = false;
@@ -32,10 +32,10 @@ class Form_Integration_Ajax {
 
 		self::$registered = true;
 
-		add_action( 'wp_ajax_pushrow_form_get_sheets', [ __CLASS__, 'ajax_get_sheets' ] );
-		add_action( 'wp_ajax_pushrow_form_get_tabs', [ __CLASS__, 'ajax_get_tabs' ] );
-		add_action( 'wp_ajax_pushrow_form_create_spreadsheet', [ __CLASS__, 'ajax_create_spreadsheet' ] );
-		add_action( 'wp_ajax_pushrow_form_create_tab', [ __CLASS__, 'ajax_create_tab' ] );
+		add_action( 'wp_ajax_pushrow_pro_form_get_sheets', [ __CLASS__, 'ajax_get_sheets' ] );
+		add_action( 'wp_ajax_pushrow_pro_form_get_tabs', [ __CLASS__, 'ajax_get_tabs' ] );
+		add_action( 'wp_ajax_pushrow_pro_form_create_spreadsheet', [ __CLASS__, 'ajax_create_spreadsheet' ] );
+		add_action( 'wp_ajax_pushrow_pro_form_create_tab', [ __CLASS__, 'ajax_create_tab' ] );
 	}
 
 	/**
@@ -58,7 +58,7 @@ class Form_Integration_Ajax {
 		$client = self::get_client();
 
 		if ( ! $client->is_connected() ) {
-			wp_send_json_error( [ 'message' => 'Google account is not connected. Please connect in Pushrow Settings.' ] );
+			wp_send_json_error( [ 'message' => 'Google account is not connected. Please connect in PushRow Pro Settings.' ] );
 		}
 
 		try {
@@ -88,7 +88,7 @@ class Form_Integration_Ajax {
 		$client = self::get_client();
 
 		if ( ! $client->is_connected() ) {
-			wp_send_json_error( [ 'message' => 'Google account is not connected. Please connect in Pushrow Settings.' ] );
+			wp_send_json_error( [ 'message' => 'Google account is not connected. Please connect in PushRow Pro Settings.' ] );
 		}
 
 		try {
@@ -160,7 +160,7 @@ class Form_Integration_Ajax {
 	 * @param string $tab_name Saved tab name.
 	 * @param string $input_prefix Prefix for hidden input name attributes.
 	 */
-	public static function render_picker_html( string $spreadsheet_id = '', string $spreadsheet_name = '', string $tab_name = 'Sheet1', string $input_prefix = 'pushrow-for-google-sheets' ): void {
+	public static function render_picker_html( string $spreadsheet_id = '', string $spreadsheet_name = '', string $tab_name = 'Sheet1', string $input_prefix = 'pushrow-pro' ): void {
 		$client    = self::get_client();
 		$connected = $client->is_connected();
 
@@ -168,24 +168,24 @@ class Form_Integration_Ajax {
 			printf(
 				'<div class="notice notice-warning inline" style="padding:12px"><p><strong>%s</strong></p><p><a href="%s" class="button">%s</a></p></div>',
 				esc_html__( 'Google account not connected.', 'pushrow-for-google-sheets' ),
-				esc_url( admin_url( 'admin.php?page=pushrow-for-google-sheets#/settings' ) ),
-				esc_html__( 'Go to Pushrow Settings', 'pushrow-for-google-sheets' )
+				esc_url( admin_url( 'admin.php?page=pushrow-pro#/settings' ) ),
+				esc_html__( 'Go to PushRow Pro Settings', 'pushrow-for-google-sheets' )
 			);
 			return;
 		}
 		?>
-		<div class="pushrow-picker-wrap"
+		<div class="pushrow-pro-picker-wrap"
 			data-ajax-url="<?php echo esc_attr( admin_url( 'admin-ajax.php' ) ); ?>"
 			data-nonce="<?php echo esc_attr( wp_create_nonce( self::NONCE_ACTION ) ); ?>">
 
 			<!-- Hidden fields for form persistence -->
-			<input type="hidden" class="pushrow-hidden-ss-id"
+			<input type="hidden" class="pushrow-pro-hidden-ss-id"
 				name="<?php echo esc_attr( $input_prefix ); ?>[spreadsheet_id]"
 				value="<?php echo esc_attr( $spreadsheet_id ); ?>" />
-			<input type="hidden" class="pushrow-hidden-ss-name"
+			<input type="hidden" class="pushrow-pro-hidden-ss-name"
 				name="<?php echo esc_attr( $input_prefix ); ?>[spreadsheet_name]"
 				value="<?php echo esc_attr( $spreadsheet_name ); ?>" />
-			<input type="hidden" class="pushrow-hidden-tab"
+			<input type="hidden" class="pushrow-pro-hidden-tab"
 				name="<?php echo esc_attr( $input_prefix ); ?>[sheet_tab_name]"
 				value="<?php echo esc_attr( $tab_name ); ?>" />
 
@@ -195,7 +195,7 @@ class Form_Integration_Ajax {
 					<?php esc_html_e( 'Google Spreadsheet', 'pushrow-for-google-sheets' ); ?>
 				</label>
 				<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-					<select class="pushrow-sheet-select" style="min-width:280px">
+					<select class="pushrow-pro-sheet-select" style="min-width:280px">
 						<option value="">— <?php esc_html_e( 'Select a Spreadsheet', 'pushrow-for-google-sheets' ); ?> —</option>
 						<option value="__new__">+ <?php esc_html_e( 'Create New Spreadsheet', 'pushrow-for-google-sheets' ); ?></option>
 						<?php if ( $spreadsheet_id ) : ?>
@@ -204,18 +204,18 @@ class Form_Integration_Ajax {
 							</option>
 						<?php endif; ?>
 					</select>
-					<button type="button" class="button pushrow-load-sheets">
+					<button type="button" class="button pushrow-pro-load-sheets">
 						<?php esc_html_e( 'Load Sheets', 'pushrow-for-google-sheets' ); ?>
 					</button>
 				</div>
 				<p class="description" style="margin-top:6px">
 					<?php esc_html_e( 'Or paste a spreadsheet URL or ID:', 'pushrow-for-google-sheets' ); ?>
 				</p>
-				<input type="text" class="pushrow-sheet-url regular-text"
+				<input type="text" class="pushrow-pro-sheet-url regular-text"
 					value="<?php echo esc_attr( $spreadsheet_id ); ?>"
 					placeholder="https://docs.google.com/spreadsheets/d/xxxxx/edit"
 					style="width:100%;max-width:500px;margin-top:4px">
-				<div class="pushrow-sheet-status" style="margin-top:6px"></div>
+				<div class="pushrow-pro-sheet-status" style="margin-top:6px"></div>
 			</div>
 
 			<!-- Tab Picker -->
@@ -224,15 +224,15 @@ class Form_Integration_Ajax {
 					<?php esc_html_e( 'Sheet Tab', 'pushrow-for-google-sheets' ); ?>
 				</label>
 				<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-					<select class="pushrow-tab-select" style="min-width:200px">
+					<select class="pushrow-pro-tab-select" style="min-width:200px">
 						<option value="<?php echo esc_attr( $tab_name ); ?>" selected>
 							<?php echo esc_html( $tab_name ); ?>
 						</option>
 					</select>
-					<button type="button" class="button pushrow-load-tabs">
+					<button type="button" class="button pushrow-pro-load-tabs">
 						<?php esc_html_e( 'Load Tabs', 'pushrow-for-google-sheets' ); ?>
 					</button>
-					<button type="button" class="button pushrow-create-tab">
+					<button type="button" class="button pushrow-pro-create-tab">
 						+ <?php esc_html_e( 'New Tab', 'pushrow-for-google-sheets' ); ?>
 					</button>
 				</div>

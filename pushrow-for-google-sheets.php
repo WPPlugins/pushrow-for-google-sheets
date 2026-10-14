@@ -4,7 +4,7 @@
  * Plugin Name:       PushRow for Google Sheets
  * Plugin URI:        https://getpushrow.com/
  * Description:       Send WordPress posts, pages, users and Contact Form 7 entries to Google Sheets. PushRow Pro adds WooCommerce and other plugins' data, imports, schedules and real-time sync.
- * Version:           0.0.3
+ * Version:           0.0.5
  * Author:            WPAnkit
  * Author URI:        https://wpankit.com/
  * Text Domain:       pushrow-for-google-sheets
@@ -21,6 +21,14 @@
  * @package PushRowPro
  */
 defined( 'ABSPATH' ) || exit;
+// PushRow reads and writes orders only through WooCommerce's order API, so it
+// works with HPOS (custom order tables), and it doesn't touch cart or checkout.
+add_action( 'before_woocommerce_init', static function () {
+    if ( class_exists( \Automattic\WooCommerce\Utilities\FeaturesUtil::class ) ) {
+        \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+        \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
+    }
+} );
 if ( function_exists( 'pushrow_pro_fs' ) ) {
     // The free plugin and PushRow Pro are both active. The one that loaded
     // first already booted, so only tell Freemius which file this is.
@@ -85,7 +93,7 @@ if ( function_exists( 'pushrow_pro_fs' ) ) {
         flush_rewrite_rules();
     } );
     // Plugin constants.
-    define( 'PUSHROW_PRO_VERSION', '0.0.3' );
+    define( 'PUSHROW_PRO_VERSION', '0.0.5' );
     define( 'PUSHROW_PRO_PLUGIN_FILE', __FILE__ );
     define( 'PUSHROW_PRO_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
     define( 'PUSHROW_PRO_PLUGIN_URL', plugin_dir_url( __FILE__ ) );

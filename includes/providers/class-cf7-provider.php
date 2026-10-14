@@ -188,17 +188,8 @@ class CF7_Provider implements Data_Provider {
      * Get data from Flamingo plugin.
      */
     private function get_flamingo_data( array $args ): array {
-        $query_args = [
-            'posts_per_page' => $args['per_page'],
-            'offset'         => ( $args['page'] - 1 ) * $args['per_page'],
-        ];
-
-        if ( ! empty( $args['filters']['form_id'] ) ) {
-            $query_args['channel'] = $args['filters']['form_id'];
-        }
-
-        $messages = \Flamingo_Inbound_Message::find( $query_args );
-        $total    = \Flamingo_Inbound_Message::count();
+        $messages = \Flamingo_Inbound_Message::find( $this->flamingo_query_args( $args ) );
+        $total    = \Flamingo_Inbound_Message::count(); // found_posts of the find() above.
 
         if ( empty( $args['fields'] ) ) {
             $args['fields'] = array_column(
@@ -251,6 +242,41 @@ class CF7_Provider implements Data_Provider {
     }
 
     /**
+     * Build the Flamingo_Inbound_Message::find() arguments, which Flamingo
+     * passes on to WP_Query.
+     */
+    private function flamingo_query_args( array $args ): array {
+        $query_args = [
+            'posts_per_page' => $args['per_page'],
+            'offset'         => ( $args['page'] - 1 ) * $args['per_page'],
+        ];
+
+        // CF7 keeps each form's Flamingo channel term ID in the form's _flamingo meta.
+        if ( ! empty( $args['filters']['form_id'] ) ) {
+            $flamingo   = get_post_meta( (int) $args['filters']['form_id'], '_flamingo', true );
+            $channel_id = (int) ( $flamingo['channel'] ?? 0 );
+            if ( $channel_id ) {
+                $query_args['channel_id'] = $channel_id;
+            } else {
+                $query_args['post__in'] = [ 0 ]; // The form has no Flamingo messages yet.
+            }
+        }
+
+        $date_query = [];
+        if ( ! empty( $args['filters']['date_from'] ) ) {
+            $date_query[] = [ 'after' => sanitize_text_field( $args['filters']['date_from'] ), 'inclusive' => true ];
+        }
+        if ( ! empty( $args['filters']['date_to'] ) ) {
+            $date_query[] = [ 'before' => sanitize_text_field( $args['filters']['date_to'] ), 'inclusive' => true ];
+        }
+        if ( ! empty( $date_query ) ) {
+            $query_args['date_query'] = $date_query;
+        }
+
+        return $query_args;
+    }
+
+    /**
      * Get data from our own stored submissions.
      */
     private function get_stored_submissions( array $args ): array {
@@ -264,9 +290,29 @@ class CF7_Provider implements Data_Provider {
             return [ 'headers' => [], 'rows' => [], 'total' => 0 ];
         }
 
-        $sql   = "SELECT * FROM {$table} ORDER BY submitted_at DESC LIMIT %d OFFSET %d";
-        $rows_raw = $wpdb->get_results( $wpdb->prepare( $sql, $args['per_page'], $offset ), ARRAY_A );
-        $total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
+        // Filters. submitted_at is stored in site time, like the filter dates.
+        $where  = [];
+        $values = [];
+        if ( ! empty( $args['filters']['form_id'] ) ) {
+            $where[]  = 'form_id = %d';
+            $values[] = (int) $args['filters']['form_id'];
+        }
+        if ( ! empty( $args['filters']['date_from'] ) ) {
+            $where[]  = 'submitted_at >= %s';
+            $values[] = $args['filters']['date_from'] . ' 00:00:00';
+        }
+        if ( ! empty( $args['filters']['date_to'] ) ) {
+            $where[]  = 'submitted_at <= %s';
+            $values[] = $args['filters']['date_to'] . ' 23:59:59';
+        }
+        $where_sql = $where ? 'WHERE ' . implode( ' AND ', $where ) : '';
+
+        // phpcs:disable WordPress.DB.PreparedSQL
+        $sql      = "SELECT * FROM {$table} {$where_sql} ORDER BY submitted_at DESC LIMIT %d OFFSET %d";
+        $rows_raw = $wpdb->get_results( $wpdb->prepare( $sql, ...array_merge( $values, [ $args['per_page'], $offset ] ) ), ARRAY_A );
+        $count    = "SELECT COUNT(*) FROM {$table} {$where_sql}";
+        $total    = (int) ( $values ? $wpdb->get_var( $wpdb->prepare( $count, ...$values ) ) : $wpdb->get_var( $count ) );
+        // phpcs:enable WordPress.DB.PreparedSQL
 
         if ( empty( $args['fields'] ) ) {
             $args['fields'] = array_column(

@@ -113,7 +113,7 @@ class CF7_Sheets {
 			$settings['spreadsheet_id'] ?? '',
 			$settings['spreadsheet_name'] ?? '',
 			$settings['sheet_tab_name'] ?? 'Sheet1',
-			'pushrow-pro'
+			'pushrow_pro' // Same key as the other inputs, so one $_POST array holds them all.
 		);
 		echo '</div>';
 
@@ -203,11 +203,11 @@ class CF7_Sheets {
 	 */
 	public function save_settings( $contact_form ): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- CF7 handles nonce.
-		if ( ! isset( $_POST['pushrow-pro'] ) || ! is_array( $_POST['pushrow-pro'] ) ) {
+		if ( ! isset( $_POST['pushrow_pro'] ) || ! is_array( $_POST['pushrow_pro'] ) ) {
 			return;
 		}
 
-		$raw      = wp_unslash( $_POST['pushrow-pro'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$raw      = wp_unslash( $_POST['pushrow_pro'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		$settings = [];
 
 		$settings['enable']           = ! empty( $raw['enable'] ) ? '1' : '';

@@ -512,7 +512,7 @@
     function upsellDataTypes() {
         return `<div class="pr-subpanel pr-upsell-strip">
             <span class="pr-upsell-strip-icon">${icon('dashicons-database-add')}</span>
-            <p><strong>More data types in PushRow Pro.</strong> WooCommerce, Gravity Forms, WPForms, Ninja Forms, Fluent Forms, Formidable Forms, Easy Digital Downloads, LearnDash, Amelia, custom post types with ACF, and database tables.</p>
+            <p><strong>More data types in PushRow Pro.</strong> WooCommerce and WooCommerce Subscriptions; Gravity Forms, WPForms, Elementor Forms, Forminator, MetForm, SureForms, Ninja Forms, Fluent Forms and Formidable Forms; Easy Digital Downloads, LearnDash, Amelia, custom post types with ACF, and database tables.</p>
             ${proLink('See PushRow Pro', 'pr-btn pr-btn-secondary pr-btn-sm')}
         </div>`;
     }

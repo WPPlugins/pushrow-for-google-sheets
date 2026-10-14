@@ -1,10 +1,10 @@
 === PushRow for Google Sheets ===
-Contributors: ankitmaru, siapanchal
+Contributors: ankitmaru, freemius
 Tags: google sheets, spreadsheet, export, contact form 7, sync
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.0.3
+Stable tag: 0.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,7 +31,7 @@ PushRow connects your WordPress site to Google Sheets. Choose what to send, pick
 * **Imports from Google Sheets** into posts, pages, custom post types, users, WooCommerce products, coupons, reviews, and product categories and tags. Imports also update WooCommerce order statuses, notes and tracking details, and write rows into custom database tables.
 * **Schedules:** every 5, 15 or 30 minutes, hourly, every 6 or 12 hours, daily or weekly.
 * **Real-time sync** when a record is created, updated, deleted or changes status.
-* **More data types:** WooCommerce orders, products, customers, coupons, refunds, reviews, and product categories and tags; Gravity Forms, WPForms, Ninja Forms, Fluent Forms and Formidable Forms; Easy Digital Downloads orders, customers and licenses; LearnDash enrollments and quiz results; Amelia bookings; custom post types with Advanced Custom Fields; and custom database tables.
+* **More data types:** WooCommerce orders, subscriptions, products, customers, coupons, refunds, reviews, and product categories and tags; Gravity Forms, WPForms, Elementor Forms, Forminator, MetForm, SureForms, Ninja Forms, Fluent Forms and Formidable Forms; Easy Digital Downloads orders, customers and licenses; LearnDash enrollments and quiz results; Amelia bookings; custom post types with Advanced Custom Fields; and custom database tables.
 * **Priority support.**
 
 PushRow Pro is sold as a yearly license for 1, 5 or unlimited sites, with a 14-day money-back guarantee.
@@ -76,7 +76,7 @@ Two scopes: read and write access to spreadsheets, and read-only access to Drive
 
 = What does PushRow Pro add? =
 
-Imports from Google Sheets into WordPress, schedules, real-time sync, and more data types: WooCommerce, more form plugins, Easy Digital Downloads, LearnDash, Amelia, custom post types and database tables. See [PushRow Pro](https://getpushrow.com/pricing/).
+Imports from Google Sheets into WordPress, schedules, real-time sync, and more data types: WooCommerce and WooCommerce Subscriptions, more form plugins (including Elementor Forms, Forminator, MetForm and SureForms), Easy Digital Downloads, LearnDash, Amelia, custom post types and database tables. See [PushRow Pro](https://getpushrow.com/pricing/).
 
 = Do my jobs and settings carry over to Pro? =
 
@@ -97,6 +97,17 @@ PushRow connects to these services:
 
 == Changelog ==
 
+= 0.0.5 =
+* Improved: PushRow declares compatibility with WooCommerce High-Performance Order Storage (HPOS) and the cart and checkout blocks.
+* Fixed: The Contact Form 7 export now applies its Form, Date From and Date To filters, with or without Flamingo. Before, it could export every submission or none.
+
+= 0.0.4 =
+* New: PushRow Pro sends Elementor Forms, Forminator, MetForm and SureForms entries to Google Sheets, both existing entries and new ones in real time.
+* New: PushRow Pro syncs WooCommerce Subscriptions: status, billing schedule, start and next payment dates, recurring total, renewals and the customer.
+* Fixed: PushRow runs on PHP 7.4 and 8.0 again. Version 0.0.3 bundled Google libraries that need PHP 8.1, which caused a fatal error on older PHP.
+* Fixed: Settings in the Contact Form 7 "Google Sheets" tab now save. Before, sync stayed off and the field mapping was lost when the form was saved.
+* Security: Updated the bundled Guzzle, PSR-7 and phpseclib libraries to their latest security fixes.
+
 = 0.0.3 = 24-09-2026
 * New: The free plugin and PushRow Pro are now built from one codebase. The free plugin covers posts, pages, users and Contact Form 7; Pro adds imports, schedules, real-time sync and more data types.
 * New: Redesigned admin screens in the PushRow brand: a top bar and tabs, an overview, a job wizard that shows your choices at each step, and layouts that work on phones.
@@ -115,6 +126,12 @@ PushRow connects to these services:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 0.0.5 =
+Fixes a fatal error on PHP 7.4 and 8.0. Contact Form 7 "Google Sheets" settings now save, and its export filters now work. Recommended for all sites.
+
+= 0.0.4 =
+Fixes a fatal error on PHP 7.4 and 8.0, and Contact Form 7 "Google Sheets" settings now save. Recommended for all sites.
 
 = 0.0.3 =
 A redesigned admin interface. Your Google connection, jobs and Contact Form 7 form settings carry over.

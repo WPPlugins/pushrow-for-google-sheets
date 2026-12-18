@@ -1,10 +1,10 @@
-=== PushRow for Google Sheets ===
+=== PushRow – Google Sheets Integration for Contact Form 7, Posts & Users ===
 Contributors: ankitmaru, freemius
 Tags: google sheets, spreadsheet, export, contact form 7, sync
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.0.5
+Stable tag: 0.0.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -97,6 +97,9 @@ PushRow connects to these services:
 
 == Changelog ==
 
+= 0.0.6 =
+* Tested with WordPress 7.2.
+
 = 0.0.5 =
 * Improved: PushRow declares compatibility with WooCommerce High-Performance Order Storage (HPOS) and the cart and checkout blocks.
 * Fixed: The Contact Form 7 export now applies its Form, Date From and Date To filters, with or without Flamingo. Before, it could export every submission or none.
@@ -126,6 +129,9 @@ PushRow connects to these services:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 0.0.6 =
+Tested with WordPress 7.2. No other changes.
 
 = 0.0.5 =
 Fixes a fatal error on PHP 7.4 and 8.0. Contact Form 7 "Google Sheets" settings now save, and its export filters now work. Recommended for all sites.

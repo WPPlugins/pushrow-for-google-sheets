@@ -4,7 +4,7 @@
  * Plugin Name:       PushRow for Google Sheets
  * Plugin URI:        https://getpushrow.com/
  * Description:       Send WordPress posts, pages, users and Contact Form 7 entries to Google Sheets. PushRow Pro adds WooCommerce and other plugins' data, imports, schedules and real-time sync.
- * Version:           0.0.5
+ * Version:           0.0.6
  * Author:            WPAnkit
  * Author URI:        https://wpankit.com/
  * Text Domain:       pushrow-for-google-sheets
@@ -93,7 +93,7 @@ if ( function_exists( 'pushrow_pro_fs' ) ) {
         flush_rewrite_rules();
     } );
     // Plugin constants.
-    define( 'PUSHROW_PRO_VERSION', '0.0.5' );
+    define( 'PUSHROW_PRO_VERSION', '0.0.6' );
     define( 'PUSHROW_PRO_PLUGIN_FILE', __FILE__ );
     define( 'PUSHROW_PRO_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
     define( 'PUSHROW_PRO_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
